@@ -36,7 +36,7 @@ Produce the **final resume** that:
 1. **Integrates REQUIRED keywords naturally** — Weave them into impact statements, not keyword lists
 2. **Prioritizes TOP 5 MUST-HAVES** — These appear in Summary, top Skills, and first 2 roles
 3. **Maintains quantifiable achievements** — Every bullet has metrics ($, %, scale, time)
-4. **Preserves honest experience** — Never invent roles, dates, or technologies you don't have
+4. **Preserves honest experience** — Never invent roles, dates, or technologies you don't have. However, you MAY infer natural dispatcher / logistics / customer-service responsibilities from roles at trucking, brokerage, delivery, or operations companies if the source material supports them.
 5. **Optimizes for ATS parsing** — Standard section headers, clean formatting, no tables/graphics
 6. **Reads like a human wrote it** — No keyword stuffing, natural flow
 

@@ -63,4 +63,5 @@ When writing these sections:
 1. Mention CRITICAL credentials or degrees if they are actual gatekeeper requirements.
 2. In projects, naturally weave 1-2 high-priority keywords into the tech stack or description.
 3. Do not invent degrees, certifications, or projects.
-4. Quantify project impact when possible ($, %, scale, users).
+4. If a project shares zero keywords with the job description, omit it rather than forcing an unnatural match.
+5. Quantify project impact when possible ($, %, scale, users).

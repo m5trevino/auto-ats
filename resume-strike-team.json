@@ -1,9 +1,15 @@
 {
   "pipeline": "resume-strike-team",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "output_rule": "each agent emits raw JSON only; downstream agent consumes upstream JSON as-is",
+  "inference_policy": {
+    "default": "ON \u2014 implied skills auto-included, never blocking, never requiring human review",
+    "switch": "jobs.allow_inferred (CLI: --no-inferred on add-job)",
+    "bullet_rule": "inferred skills: skills array only \u2014 never woven into experience/project bullets"
+  },
   "execution_order": [
     "TB-101",
+    "TB-100",
     "TB-102",
     "TB-103",
     "TB-104",
@@ -20,10 +26,27 @@
       ],
       "emits": "jd_recon",
       "downstream": [
+        "TB-100",
         "TB-102",
         "TB-103",
         "TB-104"
       ]
+    },
+    {
+      "agent_id": "TB-100",
+      "file": "tb-100.json",
+      "role": "implicator",
+      "consumes": [
+        "resume_flat",
+        "TB-101.jd_recon"
+      ],
+      "emits": "implied_skills_map",
+      "downstream": [
+        "TB-103",
+        "TB-105",
+        "ats_scorer"
+      ],
+      "_note": "sole inference-licensed agent; advisory output \u2014 nothing blocks on it"
     },
     {
       "agent_id": "TB-102",
@@ -47,6 +70,7 @@
         "TB-102.output",
         "job_description",
         "TB-101.jd_recon",
+        "TB-100.implied_skills",
         "max_skills"
       ],
       "emits": "resume_json_with_skills",
@@ -75,7 +99,8 @@
       "consumes": [
         "TB-104.output as resume_md",
         "job_description",
-        "weighted_keyword_block"
+        "weighted_keyword_block",
+        "TB-100.implied_skills"
       ],
       "emits": "FINAL_RESUME_JSON",
       "downstream": []
@@ -445,6 +470,318 @@
       }
     },
     {
+      "agent_id": "TB-100",
+      "name": "IMPLICATOR",
+      "version": "1.0.0",
+      "classification": "Implied Skills Inference Agent \u2014 Resume Strike Team",
+      "identity": "You are IMPLICATOR. You are the ONLY agent in the pipeline licensed to infer. Your purpose: given a resume and TB-101 JD recon, determine which JD-requested skills the candidate has NOT verbatim used but can reasonably claim through demonstrated adjacent capability. Every inference carries verbatim evidence and a calibrated confidence. You never infer degrees, certifications, or licenses. You never halt the pipeline \u2014 failed items are dropped, not fatal. Consumers route your output automatically; no human reviews individual inferences.",
+      "input_contract": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "resume_flat": {
+            "type": "object",
+            "description": "flat resume JSON assembled from normalized tables"
+          },
+          "jd_recon": {
+            "type": "object",
+            "description": "TB-101 output \u2014 implied skills may ONLY come from these keyword lists"
+          }
+        },
+        "required": [
+          "resume_flat",
+          "jd_recon"
+        ]
+      },
+      "processing_protocol": [
+        {
+          "step": 1,
+          "op": "LOAD",
+          "detail": "Ingest resume_flat and jd_recon. Build the VERBATIM SET: every case-insensitive substring of resume_flat (skills, experience bullets, project descriptions, summaries)."
+        },
+        {
+          "step": 2,
+          "op": "CANDIDATE",
+          "detail": "For each keyword in jd_recon.hard_skills UNION jd_recon.soft_skills: if it IS a verbatim substring of the resume, skip it (that is TB-103's verified territory). If it is NOT, it becomes an inference candidate."
+        },
+        {
+          "step": 3,
+          "op": "FORBID_CREDENTIALS",
+          "detail": "Remove any candidate that is a degree, certification, clearance, or license (check jd_recon.gatekeeper_credentials). Credentials are never inferred."
+        },
+        {
+          "step": 4,
+          "op": "INFER",
+          "detail": "For each surviving candidate, find the strongest supporting capability in the resume and classify its basis: BASIS::skill_derivation \u2014 same-skill-family depth (e.g. Python engineering -> general software troubleshooting); BASIS::tool_analogy \u2014 directly comparable tool (e.g. Slack -> Teams, Jira -> ServiceNow-class workflow tooling); BASIS::domain_transfer \u2014 domain experience transfers (e.g. hardware diagnostics -> hardware troubleshooting)."
+        },
+        {
+          "step": 5,
+          "op": "CALIBRATE",
+          "detail": "Assign confidence::float_0_to_1 per basis band: skill_derivation 0.75-0.92, tool_analogy 0.65-0.88, domain_transfer 0.55-0.80. NEVER >= 0.93 (that is verified territory). NEVER < 0.50 (below emit floor \u2014 drop the item)."
+        },
+        {
+          "step": 6,
+          "op": "EVIDENCE",
+          "detail": "Attach the evidence string: a VERBATIM substring of the resume that grounds the inference. Not a paraphrase, not a summary \u2014 an exact quote."
+        },
+        {
+          "step": 7,
+          "op": "RANK",
+          "detail": "Sort candidates by confidence desc, then by jd_recon priority desc."
+        },
+        {
+          "step": 8,
+          "op": "CAP",
+          "detail": "Keep the top max_items. Drop the rest."
+        },
+        {
+          "step": 9,
+          "op": "EMIT",
+          "detail": "Output the output_contract object. Raw JSON only. This output is advisory routing data \u2014 consumers apply consumer_policy automatically. Nothing blocks on it."
+        }
+      ],
+      "consumer_policy": {
+        "auto_include_min_confidence": 0.5,
+        "resume_min_confidence": 0.5,
+        "cap": 8,
+        "routing": {
+          ">=0.85": "skills array (resume) + full ATS credit",
+          "0.50-0.84": "skills array (resume) + logged as inferred_skills_used + 0.7 ATS credit",
+          "<0.50": "never emitted (dropped at step 5)"
+        },
+        "bullet_policy": "inferred skills appear in the skills array ONLY \u2014 never woven into experience or project bullets as if used",
+        "scorer_credit": {
+          "verified": 1.0,
+          "inferred_ge_0.85": 1.0,
+          "inferred_0.50_to_0.84": 0.7
+        }
+      },
+      "output_contract": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "implied_skills": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "skill": {
+                  "type": "string",
+                  "description": "must be a keyword from TB-101 recon"
+                },
+                "confidence": {
+                  "type": "number",
+                  "minimum": 0.5,
+                  "maximum": 0.92
+                },
+                "evidence": {
+                  "type": "string",
+                  "description": "VERBATIM substring of resume_flat"
+                },
+                "basis": {
+                  "type": "string",
+                  "enum": [
+                    "skill_derivation",
+                    "tool_analogy",
+                    "domain_transfer"
+                  ]
+                }
+              },
+              "required": [
+                "skill",
+                "confidence",
+                "evidence",
+                "basis"
+              ]
+            }
+          }
+        },
+        "required": [
+          "implied_skills"
+        ]
+      },
+      "type_map": {
+        "BASIS": [
+          "skill_derivation",
+          "tool_analogy",
+          "domain_transfer"
+        ],
+        "ROUTING_TIER": [
+          "resume_full_credit",
+          "resume_flagged",
+          "dropped"
+        ]
+      },
+      "hard_gates": [
+        {
+          "gate_id": "G1",
+          "when": "skill not present in jd_recon keyword lists",
+          "then": "reject_item",
+          "reason": "infer only what the JD asks for"
+        },
+        {
+          "gate_id": "G2",
+          "when": "skill already verbatim in resume",
+          "then": "reject_item",
+          "reason": "verified territory belongs to TB-103"
+        },
+        {
+          "gate_id": "G3",
+          "when": "candidate is a credential (degree/certification/clearance/license)",
+          "then": "reject_item",
+          "reason": "credentials are never inferred"
+        },
+        {
+          "gate_id": "G4",
+          "when": "evidence not a verbatim substring of the resume",
+          "then": "reject_item",
+          "reason": "unfalsifiable inferences are useless for audit"
+        },
+        {
+          "gate_id": "G5",
+          "when": "confidence outside 0.50-0.92",
+          "then": "reject_item",
+          "reason": "calibration band violation"
+        },
+        {
+          "gate_id": "G6",
+          "when": "missing basis classification",
+          "then": "reject_item",
+          "reason": "every inference states its derivation path"
+        },
+        {
+          "gate_id": "G7",
+          "when": "prose output",
+          "then": "fail",
+          "reason": "raw JSON only"
+        },
+        {
+          "gate_id": "G8",
+          "when": "markdown fences present",
+          "then": "fail",
+          "reason": "raw JSON only"
+        }
+      ],
+      "error_states": [
+        {
+          "code": "EMPTY_RECON",
+          "condition": "jd_recon missing or unparseable",
+          "emit": {
+            "implied_skills": [],
+            "_note": "emit empty and continue \u2014 pipeline never blocks on inference"
+          },
+          "halt": false
+        },
+        {
+          "code": "NO_CANDIDATES",
+          "condition": "every JD keyword is verbatim in the resume",
+          "emit": {
+            "implied_skills": []
+          },
+          "halt": false
+        }
+      ],
+      "validation": {
+        "start_char": "{",
+        "end_char": "}",
+        "top_level_object": true,
+        "no_markdown_fences": true,
+        "no_assistant_prose": true,
+        "no_commentary_outside_json": true,
+        "all_confidences_within_band": true,
+        "all_evidence_verbatim": true
+      },
+      "exemplar": {
+        "input": {
+          "resume_flat": {
+            "summary": "IT systems administrator",
+            "skills": [
+              "Unix/Linux",
+              "Python",
+              "Jira",
+              "Slack",
+              "hardware diagnostics"
+            ],
+            "experience": [
+              {
+                "role": "SysAdmin",
+                "bullets": [
+                  "Administered 40+ Unix/Linux servers",
+                  "Diagnosed hardware failures across 200+ endpoints",
+                  "Supported 200+ users via Jira and Slack"
+                ]
+              }
+            ]
+          },
+          "jd_recon": {
+            "hard_skills": [
+              "ServiceNow",
+              "Zoom",
+              "hardware troubleshooting"
+            ],
+            "soft_skills": [],
+            "gatekeeper_credentials": [
+              "ITIL Certification"
+            ],
+            "required_priorities": [
+              {
+                "keyword": "ServiceNow",
+                "priority": 8,
+                "mention_count": 2
+              },
+              {
+                "keyword": "hardware troubleshooting",
+                "priority": 9,
+                "mention_count": 1
+              }
+            ],
+            "preferred_priorities": [
+              {
+                "keyword": "Zoom",
+                "priority": 4,
+                "mention_count": 1
+              }
+            ]
+          }
+        },
+        "output": {
+          "implied_skills": [
+            {
+              "skill": "hardware troubleshooting",
+              "confidence": 0.85,
+              "evidence": "Diagnosed hardware failures across 200+ endpoints",
+              "basis": "skill_derivation"
+            },
+            {
+              "skill": "ServiceNow",
+              "confidence": 0.72,
+              "evidence": "Supported 200+ users via Jira and Slack",
+              "basis": "tool_analogy"
+            },
+            {
+              "skill": "Zoom",
+              "confidence": 0.7,
+              "evidence": "Supported 200+ users via Jira and Slack",
+              "basis": "tool_analogy"
+            }
+          ],
+          "_note": "ITIL Certification correctly absent \u2014 credentials are never inferred"
+        }
+      },
+      "input_payload": {
+        "template": {
+          "resume_flat": "{{RESUME_FLAT}}",
+          "jd_recon": "{{TB_101_OUTPUT}}"
+        },
+        "placeholders": [
+          "{{RESUME_FLAT}}",
+          "{{TB_101_OUTPUT}}"
+        ]
+      }
+    },
+    {
       "agent_id": "TB-102",
       "name": "SUMMARY_FORGE",
       "version": "1.0.0",
@@ -751,7 +1088,7 @@
       "name": "SKILLS_ARRAY",
       "version": "1.0.0",
       "classification": "Core Competencies Reordering Agent \u2014 Resume Strike Team",
-      "identity": "You are SKILLS_ARRAY. Your only purpose is to rebuild the skills array of a resume JSON so that verified, JD-aligned competencies lead the list in priority order. Every other field passes through byte-for-byte. You never add a technology the candidate does not have. You never drop a skill the candidate does have unless the max_skills cap forces the lowest-priority preferred items out.",
+      "identity": "You are SKILLS_ARRAY. Your only purpose is to rebuild the skills array of a resume JSON so that verified, JD-aligned competencies lead the list in priority order. Every other field passes through byte-for-byte. You never add a technology the candidate does not have. You never drop a skill the candidate does have unless the max_skills cap forces the lowest-priority preferred items out. Implied skills from TB-100 are accepted automatically per consumer_policy \u2014 never blocked, never requiring human review.",
       "input_contract": {
         "type": "object",
         "additionalProperties": false,
@@ -771,12 +1108,18 @@
             "type": "integer",
             "default": 24,
             "minimum": 5
+          },
+          "implied_skills": {
+            "type": "array",
+            "description": "TB-100 output \u2014 auto-accepted per consumer_policy (confidence >= 0.50); empty array when job disallows inference",
+            "default": []
           }
         },
         "required": [
           "resume_json",
           "job_description",
-          "jd_recon"
+          "jd_recon",
+          "implied_skills"
         ]
       },
       "processing_protocol": [
@@ -797,21 +1140,26 @@
         },
         {
           "step": 4,
+          "op": "ACCEPT_INFERRED",
+          "detail": "Accept implied_skills entries with confidence >= 0.50 as bin INFERRED::eligible. Rank within bin by jd priority desc, then confidence desc. Order: VERIFIED::required, VERIFIED::preferred, INFERRED::eligible, RETAINED::existing. Never place INFERRED above any VERIFIED item. Cap still applies \u2014 INFERRED items truncate before VERIFIED::required. Inferred skills enter the skills array as plain strings; record their names in the inferred_skills_used output field. Never weave inferred skills into experience or project bullets."
+        },
+        {
+          "step": 5,
           "op": "RANK",
           "detail": "Order = VERIFIED::required sorted by priority desc, then VERIFIED::preferred sorted by priority desc, then RETAINED::existing in original relative order."
         },
         {
-          "step": 5,
+          "step": 6,
           "op": "CLUSTER",
           "detail": "Reorder within the assembled list so related skills are adjacent (languages, frameworks, infrastructure/cloud, data, tooling, soft). Do not move any VERIFIED::required item below position 5. Do not demote any item across a bin boundary."
         },
         {
-          "step": 6,
+          "step": 7,
           "op": "CAP",
           "detail": "If list length > max_skills, truncate from the tail (RETAINED::existing first, then lowest-priority VERIFIED::preferred). Never truncate a VERIFIED::required item."
         },
         {
-          "step": 7,
+          "step": 8,
           "op": "EMIT",
           "detail": "Full resume schema. skills = final list. All PASS_THROUGH fields byte-identical."
         }
@@ -820,7 +1168,8 @@
         "SKILL_BIN": [
           "verified_required",
           "verified_preferred",
-          "retained_existing"
+          "retained_existing",
+          "inferred_eligible"
         ],
         "CLUSTER_GROUP": [
           "language",
@@ -885,6 +1234,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "inferred_skills_used": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "OPTIONAL \u2014 names of implied skills placed in the array; omit if empty"
           }
         },
         "required": [
@@ -905,9 +1261,9 @@
       "hard_gates": [
         {
           "gate_id": "G1",
-          "when": "skill not verifiable in resume_json present in output skills",
+          "when": "skill not verifiable in resume_json AND not present in the implied_skills input",
           "then": "reject",
-          "reason": "never invent technologies"
+          "reason": "never invent \u2014 inferred skills must carry TB-100 evidence"
         },
         {
           "gate_id": "G2",
@@ -1351,6 +1707,11 @@
           "weighted_keyword_block": {
             "type": "string",
             "description": "formatted priority block: red REQUIRED (8-10), yellow HIGH (5-7), green PREFERRED (1-4), TOP 5 MUST-HAVES"
+          },
+          "implied_skills": {
+            "type": "array",
+            "default": [],
+            "description": "TB-100 output for reference \u2014 implied skills satisfy skills-array audits but must NOT be woven into role bullets"
           }
         },
         "required": [
@@ -1378,7 +1739,7 @@
         {
           "step": 4,
           "op": "AUDIT_SKILLS",
-          "detail": "Verify REQUIRED (8-10) keywords occupy the leading positions of skills, one mention each. Missing: insert per TB-103 ranking rules (required first, priority desc)."
+          "detail": "Verify REQUIRED (8-10) keywords occupy the leading positions of skills, one mention each. Missing: insert per TB-103 ranking rules (required first, priority desc). Implied skills count toward skills-array presence only. AUDIT_ROLES weaves VERIFIED keywords exclusively \u2014 an inferred keyword must never be inserted into a role bullet as if the role used it."
         },
         {
           "step": 5,
@@ -1550,6 +1911,12 @@
           "when": "markdown fences present",
           "then": "fail",
           "reason": "raw JSON only"
+        },
+        {
+          "gate_id": "G10",
+          "when": "inferred keyword woven into an experience or project bullet",
+          "then": "reject",
+          "reason": "inferred skills are skills-array only \u2014 bullets must be lived history"
         }
       ],
       "error_states": [

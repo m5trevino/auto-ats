@@ -258,8 +258,20 @@ _RESUME_SCHEMA_KEYS = (
 def _mock_llm_for_agent(agent_id: str, payload: dict) -> str:
     """Deterministic mock responses per agent so smoke tests work offline.
 
-    Mutates the input resume_json in-place so the full schema is preserved."""
+    Each agent returns only the fields in its output_contract — not the full resume.
+    Agents TB-102/TB-103/TB-104/TB-105 receive full resume via resume_json or resume_md."""
     resume = payload.get("resume_json", {}) if isinstance(payload.get("resume_json"), dict) else {}
+
+    # TB-105 receives resume_md (JSON string) — parse it to get the resume dict
+    if agent_id == "TB-105" and not resume:
+        resume_md = payload.get("resume_md", "")
+        if resume_md:
+            try:
+                resume = json.loads(resume_md)
+            except (json.JSONDecodeError, TypeError):
+                resume = {}
+
+    # Ensure resume has full schema keys (for pass-through agents)
     for key in _RESUME_SCHEMA_KEYS:
         if key not in resume:
             resume[key] = [] if key in ("skills", "experience", "projects", "education", "certifications") else ""
@@ -279,21 +291,37 @@ def _mock_llm_for_agent(agent_id: str, payload: dict) -> str:
             ],
         })
 
+    if agent_id == "TB-100":
+        return json.dumps({
+            "implied_skills": [
+                {"skill": "scripting", "confidence": 0.85, "evidence": "Python", "basis": "skill_derivation"},
+                {"skill": "deployment", "confidence": 0.70, "evidence": "AWS", "basis": "domain_transfer"},
+            ]
+        })
+
     if agent_id == "TB-102":
         resume["summary"] = "Systems architect with deep Python and AWS experience building resilient SaaS and logistics platforms."
-    elif agent_id == "TB-103":
+        return json.dumps(resume)
+
+    if agent_id == "TB-103":
         resume["skills"] = ["Python", "AWS", "Docker", "Kubernetes", "PostgreSQL", "Communication"]
-    elif agent_id == "TB-104" and resume.get("projects"):
-        for p in resume["projects"]:
-            desc = p.get("description", "")
-            if "Python" not in desc:
-                p["description"] = (desc + " Built with Python and AWS.").strip()
-    elif agent_id == "TB-105":
+        return json.dumps(resume)
+
+    if agent_id == "TB-104":
+        if resume.get("projects"):
+            for p in resume["projects"]:
+                desc = p.get("description", "")
+                if "Python" not in desc:
+                    p["description"] = (desc + " Built with Python and AWS.").strip()
+        return json.dumps(resume)
+
+    if agent_id == "TB-105":
         for exp in resume.get("experience", []):
             bullets = exp.get("bullets", [])
             if not bullets or not any(ch.isdigit() for ch in " ".join(bullets)):
                 exp.setdefault("bullets", []).append("Improved throughput by 25% through system optimization.")
         resume.setdefault("polish_warnings", [])
+        return json.dumps(resume)
 
     return json.dumps(resume)
 
@@ -765,6 +793,9 @@ def _post_process_resume(resume_data: dict, recon: dict) -> dict:
     # 0. Fix LLM tokenizer artifacts — merged words like "Reducedmanual" → "Reduced manual"
     data = _fix_merged_words(data)
 
+    # 0b. Reorder experience by JD relevance (code-level enforcement, not prompt)
+    data["experience"] = _score_and_reorder_experience(data.get("experience", []), recon)
+
     # 1. Normalize dates
     for exp in data.get("experience", []):
         exp["dates"] = _normalize_date(exp.get("dates", ""))
@@ -886,6 +917,50 @@ def _split_merged(text: str) -> str:
 def _normalize(text: str) -> str:
     """Lowercase and strip punctuation for matching."""
     return re.sub(r"[^a-z0-9\s]", " ", text.lower()).strip()
+
+
+def _score_and_reorder_experience(experiences: list, recon: dict) -> list:
+    """Reorder experience entries by JD relevance score.
+
+    For each experience, intersect its bullets with TB-101 required_priorities
+    and preferred_priorities. Required keywords (priority 8-10) carry 2x weight,
+    preferred (priority 1-7) carry 1x weight. Sort descending by total score,
+    stable sort on ties (preserves original relative order).
+
+    This is the authoritative experience ordering — applied AFTER the LLM pipeline
+    so the prompt-level EXPERIENCE_SCAN in TB-104 is just a best-effort bonus,
+    not the only mechanism.
+    """
+    if not experiences:
+        return experiences
+
+    # Build keyword → priority map from recon
+    kw_priority = {}
+    for item in recon.get("required_priorities", []):
+        if isinstance(item, dict):
+            kw_priority[item["keyword"].lower()] = item["priority"]
+    for item in recon.get("preferred_priorities", []):
+        if isinstance(item, dict):
+            kw_priority[item["keyword"].lower()] = item["priority"]
+
+    scored = []
+    for idx, exp in enumerate(experiences):
+        bullets = " ".join(exp.get("bullets", []) or [])
+        role = str(exp.get("role", "")).lower()
+        company = str(exp.get("company", "")).lower()
+        text = bullets + " " + role + " " + company
+
+        total_score = 0
+        for kw, priority in kw_priority.items():
+            if kw in text:
+                weight = 2 if priority >= 8 else 1
+                total_score += weight
+
+        # Stable sort: (neg_score, original_index) so ties preserve order
+        scored.append((total_score, idx, exp))
+
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [item for _, _, item in scored]
 
 
 def _finalize_job(session: Session, job: Job, final_data: dict) -> None:

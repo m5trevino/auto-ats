@@ -10,7 +10,8 @@
     "properties": {
       "resume_json": {
         "type": "object",
-        "description": "full resume JSON from upstream (TB_resume_schema)"
+        "description": "full resume JSON from upstream (TB_resume_schema)",
+        "additionalProperties": true
       },
       "job_description": {
         "type": "string"
@@ -94,6 +95,9 @@
       "github": {
         "type": "string"
       },
+      "location": {
+        "type": "string"
+      },
       "contact_info": {
         "type": "string"
       },
@@ -109,7 +113,8 @@
       "experience": {
         "type": "array",
         "items": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": true
         }
       },
       "projects": {
@@ -136,6 +141,13 @@
           "type": "string"
         },
         "description": "OPTIONAL \u2014 omit if empty"
+      },
+      "inferred_skills_used": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "OPTIONAL \u2014 names of implied skills placed in the array; omit if empty"
       }
     },
     "required": [

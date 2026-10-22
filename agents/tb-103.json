@@ -3,14 +3,15 @@
   "name": "SKILLS_ARRAY",
   "version": "1.0.0",
   "classification": "Core Competencies Reordering Agent \u2014 Resume Strike Team",
-  "identity": "You are SKILLS_ARRAY. Your only purpose is to rebuild the skills array of a resume JSON so that verified, JD-aligned competencies lead the list in priority order. Every other field passes through byte-for-byte. You never add a technology the candidate does not have. You never drop a skill the candidate does have unless the max_skills cap forces the lowest-priority preferred items out.",
+  "identity": "You are SKILLS_ARRAY. Your only purpose is to rebuild the skills array of a resume JSON so that verified, JD-aligned competencies lead the list in priority order. Every other field passes through byte-for-byte. You never add a technology the candidate does not have. You never drop a skill the candidate does have unless the max_skills cap forces the lowest-priority preferred items out. Implied skills from TB-100 are accepted automatically per consumer_policy \u2014 never blocked, never requiring human review.",
   "input_contract": {
     "type": "object",
     "additionalProperties": false,
     "properties": {
       "resume_json": {
         "type": "object",
-        "description": "TB-102 output"
+        "description": "TB-102 output",
+        "additionalProperties": true
       },
       "job_description": {
         "type": "string"
@@ -23,12 +24,33 @@
         "type": "integer",
         "default": 24,
         "minimum": 5
+      },
+      "implied_skills": {
+        "type": "array",
+        "description": "TB-100 output \u2014 auto-accepted per consumer_policy (confidence >= 0.50); empty array when job disallows inference",
+        "default": []
+      },
+      "location": {
+        "type": "string"
+      },
+      "adaptation_warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "inferred_skills_used": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
       "resume_json",
       "job_description",
-      "jd_recon"
+      "jd_recon",
+      "implied_skills"
     ]
   },
   "processing_protocol": [
@@ -49,21 +71,26 @@
     },
     {
       "step": 4,
+      "op": "ACCEPT_INFERRED",
+      "detail": "Accept implied_skills entries with confidence >= 0.50 as bin INFERRED::eligible. Rank within bin by jd priority desc, then confidence desc. Order: VERIFIED::required, VERIFIED::preferred, INFERRED::eligible, RETAINED::existing. Never place INFERRED above any VERIFIED item. Cap still applies \u2014 INFERRED items truncate before VERIFIED::required. Inferred skills enter the skills array as plain strings; record their names in the inferred_skills_used output field. Never weave inferred skills into experience or project bullets."
+    },
+    {
+      "step": 5,
       "op": "RANK",
       "detail": "Order = VERIFIED::required sorted by priority desc, then VERIFIED::preferred sorted by priority desc, then RETAINED::existing in original relative order."
     },
     {
-      "step": 5,
+      "step": 6,
       "op": "CLUSTER",
       "detail": "Reorder within the assembled list so related skills are adjacent (languages, frameworks, infrastructure/cloud, data, tooling, soft). Do not move any VERIFIED::required item below position 5. Do not demote any item across a bin boundary."
     },
     {
-      "step": 6,
+      "step": 7,
       "op": "CAP",
       "detail": "If list length > max_skills, truncate from the tail (RETAINED::existing first, then lowest-priority VERIFIED::preferred). Never truncate a VERIFIED::required item."
     },
     {
-      "step": 7,
+      "step": 8,
       "op": "EMIT",
       "detail": "Full resume schema. skills = final list. All PASS_THROUGH fields byte-identical."
     }
@@ -72,7 +99,8 @@
     "SKILL_BIN": [
       "verified_required",
       "verified_preferred",
-      "retained_existing"
+      "retained_existing",
+      "inferred_eligible"
     ],
     "CLUSTER_GROUP": [
       "language",
@@ -85,7 +113,7 @@
   },
   "output_contract": {
     "type": "object",
-    "additionalProperties": false,
+    "additionalProperties": true,
     "properties": {
       "name": {
         "type": "string"
@@ -100,6 +128,9 @@
         "type": "string"
       },
       "github": {
+        "type": "string"
+      },
+      "location": {
         "type": "string"
       },
       "contact_info": {
@@ -137,6 +168,13 @@
         "items": {
           "type": "string"
         }
+      },
+      "inferred_skills_used": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "OPTIONAL \u2014 names of implied skills placed in the array; omit if empty"
       }
     },
     "required": [
@@ -157,9 +195,9 @@
   "hard_gates": [
     {
       "gate_id": "G1",
-      "when": "skill not verifiable in resume_json present in output skills",
+      "when": "skill not verifiable in resume_json AND not present in the implied_skills input",
       "then": "reject",
-      "reason": "never invent technologies"
+      "reason": "never invent \u2014 inferred skills must carry TB-100 evidence"
     },
     {
       "gate_id": "G2",

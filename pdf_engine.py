@@ -100,6 +100,8 @@ def generate_pdf(job_id, db_file=None, resume_data=None, target_dir=None):
 
     # 3. Render Template
     try:
+        # Use project root for template lookup, not the target subdirectory
+        project_root = os.path.normpath(os.path.dirname(os.path.abspath(__file__)))
         env = jinja2.Environment(
             block_start_string='[*',
             block_end_string='*]',
@@ -107,7 +109,7 @@ def generate_pdf(job_id, db_file=None, resume_data=None, target_dir=None):
             variable_end_string='))',
             comment_start_string='{##',
             comment_end_string='##}',
-            loader=jinja2.FileSystemLoader('.')
+            loader=jinja2.FileSystemLoader(project_root)
         )
         template = env.get_template(TEMPLATE_FILE)
         rendered_tex = template.render(**data)

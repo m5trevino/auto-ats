@@ -160,11 +160,37 @@ class ATSScorer:
         }
 
     # ── Public API ─────────────────────────────────────────────────────────
+    def _credit_for_implied(
+        self, keyword: str, implied_skills: Optional[List[Dict]]
+    ) -> float:
+        """Return credit multiplier for an implied skill match.
+
+        Policy mirrored from TB-100 consumer_policy:
+        - verified / inferred >= 0.85 -> 1.0
+        - inferred 0.50-0.84 -> 0.7
+        - inferred < 0.50 or absent -> 0.0
+        """
+        if not implied_skills:
+            return 0.0
+        norm_kw = self._normalize(keyword)
+        for item in implied_skills:
+            if not isinstance(item, dict):
+                continue
+            if self._normalize(item.get("skill", "")) == norm_kw:
+                conf = float(item.get("confidence", 0.0))
+                if conf >= 0.85:
+                    return 1.0
+                if conf >= 0.50:
+                    return 0.7
+                return 0.0
+        return 0.0
+
     def score_resume_text_vs_jd(
         self,
         resume_text: str,
         job_desc: str,
         target_dir: Optional[str] = None,
+        implied_skills: Optional[List[Dict]] = None,
     ) -> Dict:
         """Score resume text against the JD using the loaded recon data."""
         if not job_desc or not job_desc.strip():
@@ -184,6 +210,7 @@ class ATSScorer:
         resume_corpus = self._build_corpus_from_text(resume_text)
 
         matched: Set[str] = set()
+        matched_inferred: Set[str] = set()
         missing: Set[str] = set()
         raw_points = 0.0
         max_points = 0.0
@@ -209,7 +236,12 @@ class ATSScorer:
                 matched.add(kw)
                 raw_points += point_value
             else:
-                missing.add(kw)
+                credit = self._credit_for_implied(kw, implied_skills)
+                if credit > 0:
+                    matched_inferred.add(kw)
+                    raw_points += point_value * credit
+                else:
+                    missing.add(kw)
 
         score = 0.0
         match_ratio = 0.0
@@ -217,7 +249,7 @@ class ATSScorer:
             score = round((raw_points / max_points) * 100, 2)
             total = len(keywords)
             if total > 0:
-                match_ratio = round(len(matched) / total, 3)
+                match_ratio = round((len(matched) + len(matched_inferred)) / total, 3)
 
         missing_critical = sorted({kw for kw in missing if kw in required_keywords})
 
@@ -225,6 +257,7 @@ class ATSScorer:
             "score": score,
             "match_ratio": match_ratio,
             "matched_keywords": sorted(matched),
+            "matched_inferred": sorted(matched_inferred),
             "missing_keywords": sorted(missing),
             "missing_critical": missing_critical,
             "required_keywords": sorted(required_keywords),
