@@ -26,6 +26,17 @@ try:
 except ImportError:
     pdf_engine = None
 
+# ── TurnKey SDK Adapter ─────────────────────────────────────────────────────
+# Try importing the auto-ats LLM adapter (TurnKey SDK wrapper).
+# Falls through silently if not available — the fallback caller below handles it.
+_TRY_TURNKEY = False
+try:
+    from auto_ats_profiles.llm_adapter import call_turnkey
+    _TRY_TURNKEY = True
+except ImportError:
+    # Adapter not available — will use raw fallback below
+    pass
+
 
 # ── Config ─────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
@@ -581,16 +592,31 @@ def _load_provider_config() -> Dict:
 
 def call_llm(prompt: str, model: str = "auto", temp: float = 0.7) -> str:
     """
-    Call any OpenAI-compatible LLM endpoint.
+    Call any OpenAI-compatible LLM endpoint via TurnKey SDK (with fallback).
 
-    Falls back to a deterministic mock JSON resume if:
-      - the API is unreachable,
-      - the response cannot be parsed, or
-      - the MOCK_LLM environment variable is set.
+    Primary: TurnKey SDK — deck rotation, circuit breaker, structured errors.
+    Fallback: raw HTTP to provider_config.json / .env (existing behavior).
+    MOCK_LLM=1: deterministic mock response.
+
+    The model parameter is ignored when TurnKey is available; deck rotation
+    handles model selection. It is preserved for API compatibility.
     """
     if os.getenv("MOCK_LLM"):
         return _mock_llm_response()
 
+    # Try TurnKey SDK first (deck rotation + circuit breaker)
+    if _TRY_TURNKEY:
+        try:
+            result = call_turnkey(model, prompt, temperature=temp)
+            # If the SDK returns a valid JSON resume, serialize it nicely.
+            parsed = extract_json(result)
+            if isinstance(parsed, dict):
+                return json.dumps(parsed, indent=2)
+            return result
+        except Exception as e:
+            print(f"\033[93m[!] TurnKey SDK failed: {e}. Falling back to raw HTTP.\033[0m")
+
+    # Fallback: original raw HTTP caller
     cfg = _load_provider_config()
     freellm_url = cfg.get("url") or "http://localhost:3001/v1"
     chat_url = f"{freellm_url.rstrip('/')}/chat/completions"

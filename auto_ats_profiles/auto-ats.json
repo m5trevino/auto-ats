@@ -1,0 +1,25 @@
+{
+  "version": "1.0.0",
+  "name": "auto-ats",
+  "description": "Resume strike team pipeline — 6 agents (TB-101 through TB-105). Models rotate across gateways with circuit-breaker fallback.",
+  "deck": [
+    {"uid": "card-1", "modelId": "openai/gpt-oss-120b", "modelName": "GPT-OSS 120B", "provider": "groq"},
+    {"uid": "card-2", "modelId": "qwen/qwen3.7-max:free", "modelName": "Qwen 3.7 Max", "provider": "xkiro"},
+    {"uid": "card-3", "modelId": "qwen/qwen3.6-27b", "modelName": "Qwen 3.6 27B", "provider": "groq"},
+    {"uid": "card-4", "modelId": "deepseek/deepseek-v4-flash", "modelName": "DeepSeek V4 Flash", "provider": "novita"}
+  ],
+  "stages": [
+    {"stageName": "TB-101", "pinnedModels": [], "useDeck": true},
+    {"stageName": "TB-100", "pinnedModels": [], "useDeck": true},
+    {"stageName": "TB-102", "pinnedModels": [], "useDeck": true},
+    {"stageName": "TB-103", "pinnedModels": [], "useDeck": true},
+    {"stageName": "TB-104", "pinnedModels": [], "useDeck": true},
+    {"stageName": "TB-105", "pinnedModels": [], "useDeck": true}
+  ],
+  "pipeline": {
+    "mode": "sequential",
+    "workers": 1,
+    "timeout": 180,
+    "maxRetries": 10
+  }
+}
