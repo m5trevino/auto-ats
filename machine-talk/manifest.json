@@ -1,0 +1,152 @@
+{
+  "auto_ats_strike_team": {
+    "version": "1.0.0",
+    "description": "6-agent resume strike team pipeline. Zero cross-agent crutches. Each agent reads the session state or predecessor output per contract.",
+    "execution_mode": "SEQUENTIAL_WITH_TB100_TB101_PARALLEL",
+    "agents": {
+      "neon_terminator": {
+        "tb_id": "TB-101",
+        "name": "JD Reconnaissance Agent",
+        "prompt_file": "agents/tb-101.json",
+        "input_source": "master_resume + job_description",
+        "output_artifact": "jd_recon",
+        "output_fields": ["hard_skills", "soft_skills", "domain_keywords", "gatekeeper_credentials", "required_priorities", "preferred_priorities"],
+        "parallel_safe": false,
+        "triggers": ["job_added"],
+        "downstream": ["TB-100", "TB-102", "TB-103", "TB-104", "TB-105"],
+        "data_flow_note": "First sequential step. Its recon output feeds every downstream agent."
+      },
+      "implicator": {
+        "tb_id": "TB-100",
+        "name": "Implied Skills Inference Agent",
+        "prompt_file": "agents/tb-100.json",
+        "input_source": "resume_flat + TB-101_output",
+        "output_artifact": "implied_skills",
+        "output_fields": ["implied_skills"],
+        "parallel_safe": true,
+        "triggers": ["TB-101_complete"],
+        "blocked_by": [],
+        "downstream": ["TB-103"],
+        "data_flow_note": "Runs after TB-101. Reads resume_flat directly (not the recon). TB-100 and TB-101 are independent once TB-101 output is available."
+      },
+      "summary_forge": {
+        "tb_id": "TB-102",
+        "name": "Professional Summary Rewrite Agent",
+        "prompt_file": "agents/tb-102.json",
+        "input_source": "TB_resume_schema + job_description + TB-101_output",
+        "output_artifact": "resume_with_summary",
+        "output_fields": ["name", "email", "phone", "linkedin", "github", "contact_info", "summary", "skills", "experience", "projects", "education", "certifications", "adaptation_warnings", "inferred_skills_used"],
+        "parallel_safe": false,
+        "triggers": ["job_added"],
+        "blocked_by": [],
+        "downstream": ["TB-103"],
+        "data_flow_note": "Rewrites ONLY summary. All other fields pass through byte-identical."
+      },
+      "skills_array": {
+        "tb_id": "TB-103",
+        "name": "Core Competencies Reordering Agent",
+        "prompt_file": "agents/tb-103.json",
+        "input_source": "TB-102_output + TB-101_output + TB-100_output",
+        "output_artifact": "resume_with_skills",
+        "output_fields": ["name", "email", "phone", "linkedin", "github", "contact_info", "summary", "skills", "experience", "projects", "education", "certifications", "inferred_skills_used"],
+        "parallel_safe": false,
+        "triggers": ["TB-102_complete", "TB-100_complete"],
+        "blocked_by": [],
+        "downstream": ["TB-104"],
+        "data_flow_note": "Rebuilds skills array only. Accepts TB-100 implied_skills per consumer_policy. All other fields pass through byte-identical."
+      },
+      "projects_edu_certs": {
+        "tb_id": "TB-104",
+        "name": "Projects / Education / Certifications Alignment Agent",
+        "prompt_file": "agents/tb-104.json",
+        "input_source": "TB-103_output + TB-101_output",
+        "output_artifact": "resume_with_projects",
+        "output_fields": ["name", "email", "phone", "linkedin", "github", "contact_info", "summary", "skills", "experience", "projects", "education", "certifications", "adaptation_warnings"],
+        "parallel_safe": false,
+        "triggers": ["TB-103_complete"],
+        "blocked_by": [],
+        "downstream": ["TB-105"],
+        "data_flow_note": "Aligns projects, education, certifications. Experiences marked PASS_THROUGH."
+      },
+      "final_polish": {
+        "tb_id": "TB-105",
+        "name": "Final Polish Agent — Terminal Node",
+        "prompt_file": "agents/tb-105.json",
+        "input_source": "TB-104_output + job_description + weighted_keyword_block",
+        "output_artifact": "final_resume_json",
+        "output_fields": ["name", "email", "phone", "linkedin", "github", "contact_info", "summary", "skills", "experience", "projects", "education", "certifications", "polish_warnings", "adaptation_warnings", "inferred_skills_used", "location"],
+        "parallel_safe": false,
+        "triggers": ["TB-104_complete"],
+        "blocked_by": [],
+        "downstream": [],
+        "data_flow_note": "Terminal node. No downstream agents. Feeds _finalize_job() for PDF/ATS scoring."
+      }
+    },
+    "data_flow": {
+      "recon_phase": {
+        "agents": ["TB-101"],
+        "sequence": ["TB-101"],
+        "description": "JD reconnaissance. Extracts keywords, priorities, credentials from the job description.",
+        "output": "jd_recon (required_priorities, preferred_priorities, hard_skills, soft_skills, domain_keywords, gatekeeper_credentials)",
+        "blocks": ["TB-100", "TB-102", "TB-103", "TB-104", "TB-105"]
+      },
+      "inference_phase": {
+        "agents": ["TB-100"],
+        "sequence": ["TB-100"],
+        "description": "Implied skills inference. Determines which JD-requested skills the candidate has not verbatim used but can reasonably claim through adjacent capability.",
+        "input_sources": ["resume_flat", "jd_recon"],
+        "output": "implied_skills",
+        "blocks": ["TB-103"],
+        "consumer_policy": {
+          "auto_include_min_confidence": 0.5,
+          "cap": 16,
+          "scorer_credit": {
+            "verified": 1.0,
+            "inferred_ge_0.85": 1.0,
+            "inferred_0.50_to_0.84": 0.7
+          }
+        }
+      },
+      "resume_building_phase": {
+        "description": "Sequential resume assembly. Each agent receives the full resume schema, modifies only its domain, and passes everything else through byte-identical.",
+        "sequence": ["TB-102", "TB-103", "TB-104", "TB-105"],
+        "steps": {
+          "tb_102_summary_forge": {
+            "modifies": ["summary"],
+            "passes_through": ["name", "email", "phone", "linkedin", "github", "contact_info", "skills", "experience", "projects", "education", "certifications"],
+            "gates": ["summary <= 55 words", "no invented experience", "no PASS_THROUGH modification"]
+          },
+          "tb_103_skills_array": {
+            "modifies": ["skills"],
+            "passes_through": ["name", "email", "phone", "linkedin", "github", "contact_info", "summary", "experience", "projects", "education", "certifications"],
+            "gates": ["no invented skills", "VERIFIED::required leads array", "max 24 items"]
+          },
+          "tb_104_projects_edu_certs": {
+            "modifies": ["projects", "education", "certifications"],
+            "passes_through": ["name", "email", "phone", "linkedin", "github", "contact_info", "summary", "skills", "experience"],
+            "gates": ["no invented projects/degrees/certs", "education byte-identical", "no invented metrics"]
+          },
+          "tb_105_final_polish": {
+            "modifies": ["all fields — quality audit and repair"],
+            "passes_through": [],
+            "gates": ["no fabricated facts (FATAL)", "TOP 5 must-haves in summary", "every bullet carries a metric", "standard headers only"]
+          }
+        }
+      },
+      "scoring_phase": {
+        "description": "Post-pipeline ATS scoring and PDF generation. Not an agent — executed by _finalize_job().",
+        "triggers": ["TB-105_complete"],
+        "steps": ["compute_baseline_score(master_resume, jd)", "compute_final_score(final_resume, jd)", "generate_pdf(final_resume)"]
+      }
+    },
+    "cli_commands": {
+      "init_db": "python orchestrator.py init-db --db resume.db",
+      "seed_agents": "python orchestrator.py seed --db resume.db --agents-dir ./agents",
+      "ingest_master": "python orchestrator.py ingest-master --db resume.db --master-file master.txt",
+      "add_job": "python orchestrator.py add-job --db resume.db --resume-id 1 --jd-file jd.txt",
+      "run_approved": "python orchestrator.py run-approved --db resume.db",
+      "run_job": "python orchestrator.py run-job --db resume.db --job-id {id}",
+      "status": "python orchestrator.py status --db resume.db"
+    }
+  }
+}

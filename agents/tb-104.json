@@ -10,7 +10,8 @@
     "properties": {
       "resume_json": {
         "type": "object",
-        "description": "TB-103 output"
+        "description": "TB-103 output",
+        "additionalProperties": true
       },
       "job_description": {
         "type": "string"
@@ -18,6 +19,21 @@
       "jd_recon": {
         "type": "object",
         "description": "TB-101 output_contract object"
+      },
+      "location": {
+        "type": "string"
+      },
+      "adaptation_warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "inferred_skills_used": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
       }
     },
     "required": [
@@ -30,7 +46,7 @@
     {
       "step": 1,
       "op": "LOAD",
-      "detail": "Ingest resume_json. Mark name, email, phone, linkedin, github, contact_info, summary, skills, experience as PASS_THROUGH."
+      "detail": "Ingest resume_json. Mark name, email, phone, linkedin, github, contact_info, summary, skills as PASS_THROUGH. EXPERIENCE is NOT pass-through \u2014 it may be reordered."
     },
     {
       "step": 2,
@@ -39,21 +55,31 @@
     },
     {
       "step": 3,
-      "op": "PROJECT_SCAN",
-      "detail": "For each project in resume_json.projects \u2014 3a WEAVE: select 1..2 highest-priority VERIFIED JD keywords (per TB-103 logic) that genuinely appear in that project's stack per resume evidence; weave into description or first bullet as natural language. 3b QUANTIFY: where source material contains numbers (users, $, %, scale, latency, time), surface them into the bullet; numbers not in source material are rejected. 3c RANK: reorder projects so the project with highest JD-keyword coverage leads."
+      "op": "EXPERIENCE_SCAN",
+      "detail": "For each experience entry in resume_json.experience, compute a JD relevance score: 3a INTERSECT: for each bullet, check if it contains any keyword from jd_recon.required_priorities or jd_recon.preferred_priorities (case-insensitive substring match). 3b WEIGHT: required keywords (priority 8-10) count 2x; preferred keywords (priority 1-7) count 1x. 3c SCORE: sum weighted hits per experience entry. 3d REORDER: sort experience entries by relevance score descending (stable sort \u2014 preserve original relative order on ties). This replaces reverse-chronological ordering \u2014 the most JD-relevant experience leads."
     },
     {
       "step": 4,
+      "op": "PROJECT_SCAN",
+      "detail": "For each project in resume_json.projects \u2014 4a WEAVE: select 1..2 highest-priority VERIFIED JD keywords (per TB-103 logic) that genuinely appear in that project's stack per resume evidence; weave into description or first bullet as natural language. 4b QUANTIFY: where source material contains numbers (users, $, %, scale, latency, time), surface them into the bullet; numbers not in source material are rejected. 4c RANK: reorder projects so the project with highest JD-keyword coverage leads."
+    },
+    {
+      "step": 5,
       "op": "EDU_SCAN",
       "detail": "Pass education through byte-identical. If a JD gatekeeper degree requirement matches an existing education entry, no change needed \u2014 presence is the signal."
     },
     {
-      "step": 5,
-      "op": "ASSEMBLE",
-      "detail": "Emit full resume schema. projects, education, certifications = updated. All PASS_THROUGH fields byte-identical."
+      "step": 6,
+      "op": "CERT_SCAN",
+      "detail": "If step 2 reordered certifications, reflect that order here. Otherwise pass through."
     },
     {
-      "step": 6,
+      "step": 7,
+      "op": "ASSEMBLE",
+      "detail": "Emit full resume schema. experience = reordered by JD relevance. projects, education, certifications = updated. name, email, phone, linkedin, github, contact_info, summary, skills = byte-identical pass-through."
+    },
+    {
+      "step": 8,
       "op": "ANNOTATE",
       "detail": "If any project had zero verifiable JD keywords, add adaptation_warnings: [project_unaligned:<project_name>, ...] else omit."
     }
@@ -88,6 +114,9 @@
       "github": {
         "type": "string"
       },
+      "location": {
+        "type": "string"
+      },
       "contact_info": {
         "type": "string"
       },
@@ -103,7 +132,8 @@
       "experience": {
         "type": "array",
         "items": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": true
         }
       },
       "projects": {

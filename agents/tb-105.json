@@ -18,6 +18,11 @@
       "weighted_keyword_block": {
         "type": "string",
         "description": "formatted priority block: red REQUIRED (8-10), yellow HIGH (5-7), green PREFERRED (1-4), TOP 5 MUST-HAVES"
+      },
+      "implied_skills": {
+        "type": "array",
+        "default": [],
+        "description": "TB-100 output for reference \u2014 implied skills satisfy skills-array audits but must NOT be woven into role bullets"
       }
     },
     "required": [
@@ -45,7 +50,7 @@
     {
       "step": 4,
       "op": "AUDIT_SKILLS",
-      "detail": "Verify REQUIRED (8-10) keywords occupy the leading positions of skills, one mention each. Missing: insert per TB-103 ranking rules (required first, priority desc)."
+      "detail": "Verify REQUIRED (8-10) keywords occupy the leading positions of skills, one mention each. Missing: insert per TB-103 ranking rules (required first, priority desc). Implied skills count toward skills-array presence only. AUDIT_ROLES weaves VERIFIED keywords exclusively \u2014 an inferred keyword must never be inserted into a role bullet as if the role used it."
     },
     {
       "step": 5,
@@ -60,7 +65,7 @@
     {
       "step": 7,
       "op": "AUDIT_STRUCTURE",
-      "detail": "Verify section headers exactly in {Professional Summary, Core Competencies, Professional Experience, Projects, Education, Certifications}. Verify experience in reverse chronological order. Fix ordering; normalize headers."
+      "detail": "Verify section headers exactly in {Professional Summary, Core Competencies, Professional Experience, Projects, Education, Certifications}. EXPERIENCE ORDERING: TB-104 already reordered experience by JD relevance — do NOT override with reverse-chronological ordering. If no TB-104 reordering was applied (experience is still in original order), use reverse chronological as fallback. Fix headers only."
     },
     {
       "step": 8,
@@ -145,6 +150,27 @@
           "type": "string"
         },
         "description": "OPTIONAL \u2014 omit if empty"
+      },
+      "adaptation_warnings": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "OPTIONAL \u2014 omit if empty"
+      },
+      "inferred_skills_used": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "OPTIONAL \u2014 omit if empty"
+      },
+      "location": {
+        "type": "string",
+        "items": {
+          "type": "string"
+        },
+        "description": "OPTIONAL \u2014 omit if empty"
       }
     },
     "required": [
@@ -217,6 +243,12 @@
       "when": "markdown fences present",
       "then": "fail",
       "reason": "raw JSON only"
+    },
+    {
+      "gate_id": "G10",
+      "when": "inferred keyword woven into an experience or project bullet",
+      "then": "reject",
+      "reason": "inferred skills are skills-array only \u2014 bullets must be lived history"
     }
   ],
   "error_states": [

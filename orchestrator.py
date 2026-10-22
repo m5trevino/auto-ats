@@ -27,6 +27,9 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy import Column, JSON, select
 from sqlmodel import Field, Session, SQLModel, create_engine
 
+# Reuse new domain-tagged ingester.
+import resume_ingester as _ingester
+
 # Make pipeline-scripts importable so we can reuse the existing FreeLLM wiring.
 _pipeline_scripts_dir = os.path.normpath(
     os.path.join(os.path.dirname(__file__), "pipeline-scripts")
@@ -57,7 +60,7 @@ try:
 except Exception as _ats_err:  # noqa: F841
     ats_scorer = None
 
-EXECUTION_ORDER = ["TB-101", "TB-102", "TB-103", "TB-104", "TB-105"]
+EXECUTION_ORDER = ["TB-101", "TB-100", "TB-102", "TB-103", "TB-104", "TB-105"]
 
 # ---------------------------------------------------------------------------
 # SQLModel result helpers
@@ -186,12 +189,34 @@ class ResumeCertification(SQLModel, table=True):
     sort_order: int = 0
 
 
+class ResumeSection(SQLModel, table=True):
+    """Domain-tagged resume content. Each row is a piece of resume content
+    that can be selectively included based on target job domain."""
+    __tablename__ = "resume_sections"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    resume_id: int = Field(index=True)
+    section_type: str = Field(index=True)  # summary, skill, experience, project, education, certification, contact
+    sort_order: int = 0
+    domains: list = Field(default_factory=list, sa_column=Column(JSON))
+
+    # Content fields (used depending on section_type)
+    title: str = ""          # skill name, job title, project name, certification name
+    subtitle: str = ""      # company, institution
+    location: str = ""
+    dates: str = ""
+    body_text: str = ""     # summary text, project description, bullet text
+    bullets: list = Field(default_factory=list, sa_column=Column(JSON))
+    extra: dict = Field(default_factory=dict, sa_column=Column(JSON))
+
+
 class Job(SQLModel, table=True):
     __tablename__ = "jobs"
     id: Optional[int] = Field(default=None, primary_key=True)
     resume_id: int = Field(index=True)
     raw_jd_text: str = ""
     status: str = Field(default="APPROVED", index=True)
+    target_domains: list = Field(default_factory=list, sa_column=Column(JSON))
+    allow_inferred: bool = True
     error: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -437,96 +462,63 @@ def get_last_output(session: Session, job_id: int, agent_id: str) -> dict:
     return json.loads(run.output_json)
 
 
-def assemble_resume_flat(session: Session, resume_id: int) -> dict:
-    """Build the full flat resume JSON from normalized tables.
+def _matches_domain(section: ResumeSection, target_domains: List[str]) -> bool:
+    """Return True if a section's domains overlap with the requested target domains.
 
-    Falls back to Resume.parsed_json if the normalized tables are empty.
+    Sections tagged with 'all' are always included.
+    """
+    if not target_domains:
+        return True
+    section_domains = set(section.domains or [])
+    if "all" in section_domains:
+        return True
+    targets = set(target_domains)
+    return bool(section_domains & targets)
+
+
+def _normalize_skills(skills: List[Any]) -> List[str]:
+    """Flatten skill dicts or strings into a list of skill names."""
+    out: List[str] = []
+    for s in skills:
+        if isinstance(s, dict):
+            out.append(str(s.get("skill", s)))
+        else:
+            out.append(str(s))
+    return out
+
+
+def _normalize_resume_data(data: dict) -> dict:
+    """Normalize a domain resume JSON into the flat TB resume schema."""
+    contact = data.get("contact", {})
+    flat = {
+        "name": contact.get("name", data.get("name", "")),
+        "email": contact.get("email", data.get("email", "")),
+        "phone": contact.get("phone", data.get("phone", "")),
+        "linkedin": contact.get("linkedin", data.get("linkedin", "")),
+        "github": contact.get("github", data.get("github", "")),
+        "location": contact.get("location", data.get("location", "")),
+        "contact_info": data.get("contact_info", ""),
+        "summary": data.get("summary", ""),
+        "skills": _normalize_skills(data.get("skills", [])),
+        "experience": data.get("experience", []),
+        "projects": data.get("projects", []),
+        "education": data.get("education", []),
+        "certifications": data.get("certifications", []),
+    }
+    return flat
+
+
+def assemble_resume_flat(session: Session, resume_id: int, target_domains: Optional[List[str]] = None) -> dict:
+    """Build the full flat resume JSON from the Resume.parsed_json domain resume.
+
+    Domain resumes are stored as complete JSON objects; this function normalizes
+    them into the flat schema expected by the strike-team agents.
     """
     resume = session.get(Resume, resume_id)
     if resume is None:
         raise RuntimeError(f"resume {resume_id} not found")
 
-    header = _first(
-        session.exec(select(ResumeHeader).where(ResumeHeader.resume_id == resume_id))
-    )
-    experiences = _all(
-        session.exec(
-            select(ResumeExperience)
-            .where(ResumeExperience.resume_id == resume_id)
-            .order_by(ResumeExperience.sort_order)
-        )
-    )
-    skills = _all(
-        session.exec(
-            select(ResumeSkill)
-            .where(ResumeSkill.resume_id == resume_id)
-            .order_by(ResumeSkill.sort_order)
-        )
-    )
-    projects = _all(
-        session.exec(
-            select(ResumeProject)
-            .where(ResumeProject.resume_id == resume_id)
-            .order_by(ResumeProject.sort_order)
-        )
-    )
-    education = _all(
-        session.exec(
-            select(ResumeEducation)
-            .where(ResumeEducation.resume_id == resume_id)
-            .order_by(ResumeEducation.sort_order)
-        )
-    )
-    certifications = _all(
-        session.exec(
-            select(ResumeCertification)
-            .where(ResumeCertification.resume_id == resume_id)
-            .order_by(ResumeCertification.sort_order)
-        )
-    )
-
-    if not header and not experiences and not skills:
-        return resume.parsed_json or {"raw_text": resume.raw_text}
-
-    return {
-        "name": header.name if header else "",
-        "email": header.email if header else "",
-        "phone": header.phone if header else "",
-        "linkedin": header.linkedin if header else "",
-        "github": header.github if header else "",
-        "contact_info": header.contact_info if header else "",
-        "summary": header.summary if header else "",
-        "skills": [s.skill for s in skills],
-        "experience": [
-            {
-                "company": e.company,
-                "role": e.role,
-                "dates": e.dates,
-                "location": e.location,
-                "bullets": e.bullets,
-            }
-            for e in experiences
-        ],
-        "projects": [
-            {
-                "name": p.name,
-                "role": p.role,
-                "description": p.description,
-                "bullets": p.bullets,
-            }
-            for p in projects
-        ],
-        "education": [
-            {
-                "degree": e.degree,
-                "institution": e.institution,
-                "location": e.location,
-                "date": e.date,
-            }
-            for e in education
-        ],
-        "certifications": [c.name for c in certifications],
-    }
+    return _normalize_resume_data(resume.parsed_json or {})
 
 
 def _kw(item: Any) -> str:
@@ -564,6 +556,23 @@ def _jd_recon(session: Session, job: Job) -> dict:
     return get_last_output(session, job.id, "TB-101")
 
 
+def _implied_skills(session: Session, job: Job) -> list:
+    """Return TB-100 implied skills, or empty list if inference is disabled."""
+    if not job.allow_inferred:
+        return []
+    tb100 = get_last_output(session, job.id, "TB-100")
+    if not isinstance(tb100, dict):
+        return []
+    return tb100.get("implied_skills", []) or []
+
+
+def asm_tb100(session: Session, job: Job) -> dict:
+    return {
+        "resume_flat": assemble_resume_flat(session, job.resume_id),
+        "jd_recon": _jd_recon(session, job),
+    }
+
+
 def asm_tb102(session: Session, job: Job) -> dict:
     return {
         "resume_json": assemble_resume_flat(session, job.resume_id),
@@ -578,6 +587,7 @@ def asm_tb103(session: Session, job: Job) -> dict:
         "job_description": job.raw_jd_text,
         "jd_recon": _jd_recon(session, job),
         "max_skills": 24,
+        "implied_skills": _implied_skills(session, job),
     }
 
 
@@ -595,11 +605,13 @@ def asm_tb105(session: Session, job: Job) -> dict:
         "resume_md": json.dumps(get_last_output(session, job.id, "TB-104")),
         "job_description": job.raw_jd_text,
         "weighted_keyword_block": render_weighted_block(recon),
+        "implied_skills": _implied_skills(session, job),
     }
 
 
 ASSEMBLERS: Dict[str, Callable[[Session, Job], dict]] = {
     "TB-101": asm_tb101,
+    "TB-100": asm_tb100,
     "TB-102": asm_tb102,
     "TB-103": asm_tb103,
     "TB-104": asm_tb104,
@@ -641,7 +653,7 @@ def _flatten_resume_to_text(resume_data: dict) -> str:
         parts.append(str(resume_data["summary"]))
     skills = resume_data.get("skills", [])
     if isinstance(skills, list):
-        parts.append(" ".join(str(s) for s in skills))
+        parts.append(" ".join(str(s.get("skill", s)) if isinstance(s, dict) else str(s) for s in skills))
     for exp in resume_data.get("experience", []):
         parts.append(str(exp.get("company", "")))
         parts.append(str(exp.get("role", "")))
@@ -672,12 +684,18 @@ def _run_ats_scores(job: Job, resume: Resume, final_data: dict, target_dir: str,
 
     scorer = ats_scorer.ATSScorer(recon)
 
-    baseline_result = scorer.score_resume_text_vs_jd(resume.raw_text or "", job.raw_jd_text)
+    implied = _implied_skills(session, job) if job.allow_inferred else []
+
+    baseline_result = scorer.score_resume_text_vs_jd(
+        resume.raw_text or "", job.raw_jd_text, implied_skills=implied
+    )
     scorer.save_baseline_score(baseline_result, target_dir)
     baseline_score = baseline_result.get("score", 0.0)
 
     final_text = _flatten_resume_to_text(final_data)
-    final_result = scorer.score_resume_text_vs_jd(final_text, job.raw_jd_text)
+    final_result = scorer.score_resume_text_vs_jd(
+        final_text, job.raw_jd_text, implied_skills=implied
+    )
     scorer.save_final_score(final_result, target_dir, baseline_score=baseline_score)
 
     improvement = final_result.get("score", 0.0) - baseline_score
@@ -704,18 +722,187 @@ def _generate_pdf_for_job(job: Job, final_data: dict, target_dir: str) -> Option
     return None
 
 
+def _normalize_date(date_str: str) -> str:
+    """Convert common date strings to ATS-friendly MM/YYYY - MM/YYYY format."""
+    if not date_str:
+        return ""
+    # Strip en-dash, em-dash, hyphen, and surrounding spaces
+    parts = re.split(r"\s*[-–—]\s*", date_str.strip())
+    if len(parts) != 2:
+        return date_str
+    start, end = parts
+
+    def convert(part: str) -> str:
+        p = part.strip().lower()
+        if p in ("present", "current", "now"):
+            return "Present"
+        # MM/YYYY or M/YYYY
+        m = re.match(r"^(\d{1,2})/(\d{4})$", p)
+        if m:
+            return f"{int(m.group(1)):02d}/{m.group(2)}"
+        # Month YYYY
+        try:
+            from datetime import datetime
+            dt = datetime.strptime(p, "%B %Y")
+            return dt.strftime("%m/%Y")
+        except Exception:
+            pass
+        try:
+            from datetime import datetime
+            dt = datetime.strptime(p, "%b %Y")
+            return dt.strftime("%m/%Y")
+        except Exception:
+            pass
+        return part.strip()
+
+    return f"{convert(start)} - {convert(end)}"
+
+
+def _post_process_resume(resume_data: dict, recon: dict) -> dict:
+    """Apply ATS cleanup rules to the generated resume before PDF/JSON output."""
+    data = json.loads(json.dumps(resume_data))  # deep copy
+
+    # 0. Fix LLM tokenizer artifacts — merged words like "Reducedmanual" → "Reduced manual"
+    data = _fix_merged_words(data)
+
+    # 1. Normalize dates
+    for exp in data.get("experience", []):
+        exp["dates"] = _normalize_date(exp.get("dates", ""))
+
+    # 2. Drop experience entries with no bullets and no useful dates/location
+    data["experience"] = [
+        exp for exp in data.get("experience", [])
+        if (exp.get("bullets") and any(b.strip() for b in exp.get("bullets", [])))
+        or re.search(r"20\d{2}|Present", exp.get("dates", ""))
+    ]
+
+    # 3. Drop projects that share no keywords with the JD recon
+    recon_kws = set()
+    for key in ("required_priorities", "preferred_priorities", "hard_skills", "soft_skills", "domain_keywords"):
+        for item in recon.get(key, []):
+            if isinstance(item, dict):
+                recon_kws.add(_normalize(item.get("keyword", "")))
+            else:
+                recon_kws.add(_normalize(str(item)))
+
+    def text_from_project(p: dict) -> str:
+        parts = [str(p.get("name", "")), str(p.get("description", "")), str(p.get("role", ""))]
+        parts += [str(b) for b in p.get("bullets", [])]
+        return " ".join(parts)
+
+    filtered_projects = []
+    for p in data.get("projects", []):
+        text = _normalize(text_from_project(p))
+        if any(kw in text for kw in recon_kws if len(kw) > 2):
+            filtered_projects.append(p)
+    data["projects"] = filtered_projects
+
+    # 4. Cap skills to top 15 by JD relevance
+    jd_skills = recon_kws
+    skills = data.get("skills", [])
+    scored = []
+    for skill in skills:
+        ns = _normalize(skill)
+        match_score = sum(1 for kw in jd_skills if kw in ns or ns in kw)
+        scored.append((match_score, skill))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    data["skills"] = [s for _, s in scored[:15]]
+
+    # 5. Ensure education has a placeholder date if missing
+    for edu in data.get("education", []):
+        if not edu.get("date"):
+            edu["date"] = ""
+
+    return data
+
+
+# LLM tokenizer artifacts: when the model outputs JSON, certain word boundaries
+# are lost (e.g. "Reducedmanual" instead of "Reduced manual"). This module
+# catches them and splits them back. It runs on every string in the resume JSON
+# before the file is written to disk.
+#
+# Patterns are ordered: longest/most-specific first so they don't get partially
+# matched by shorter patterns.
+_TOKEN_MERGE_PATTERNS = [
+    # Common verb+word merges (sorted longest first for greedy matching)
+    (r"Streamlinedtroubleshooting", r"Streamlined troubleshooting"),
+    (r"Supportedreliable", r"Supported reliable"),
+    (r"Implementederror", r"Implemented error"),
+    (r"Acceleratedonboarding", r"Accelerated onboarding"),
+    (r"Boostedoperational", r"Boosted operational"),
+    (r"ImplementedClaude", r"Implemented Claude"),
+    (r"Providedactionable", r"Provided actionable"),
+    (r"Reducedmanual", r"Reduced manual"),
+    (r"Cutserver", r"Cut server"),
+    (r"Improvedon", r"Improved on"),
+    (r"Elevatedon", r"Elevated on"),
+    (r"Reducedfuel", r"Reduced fuel"),
+    (r"Enabledone", r"Enabled one"),
+    (r"Createda", r"Created a"),
+    (r"Earneda", r"Earned a"),
+    (r"Increasednet", r"Increased net"),
+    (r"Generated\$", r"Generated $"),
+    (r"Generated1\.\d", r"Generated 1."),
+]
+
+
+def _fix_merged_words(data: object) -> object:
+    """Recursively clean merged-words and invisible Unicode in all string values."""
+    if isinstance(data, dict):
+        return {k: _fix_merged_words(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_fix_merged_words(item) for item in data]
+    if isinstance(data, str):
+        return _split_merged(data)
+    return data
+
+
+def _split_merged(text: str) -> str:
+    """Apply merge-fix patterns, camelCase split, and Unicode cleanup."""
+    # 1. Strip invisible Unicode formatting chars BEFORE any regex work
+    #    U+2009 thin space, U+202F narrow no-break space, U+2002 en space,
+    #    U+2003 em space, U+200B zero-width space, U+00AD soft hyphen
+    text = re.sub(r"[\u2009\u202f\u2002\u2003\u200b]", " ", text)
+    text = text.replace("\u00ad", "")
+
+    # 2. Specific merge-split patterns (longest first)
+    for pattern, replacement in _TOKEN_MERGE_PATTERNS:
+        text = re.sub(pattern, replacement, text)
+
+    # 3. General camelCase split: split CamelCase boundaries
+    #    Catches any VerbNoun, NounPhrase, etc. not covered above
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+
+    # 4. Run camelCase again (handles chains like "CutServer" → "Cut Server" → "Cut Server")
+    text = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+
+    # 5. Clean double/triple spaces from above
+    text = re.sub(r" {2,}", " ", text)
+
+    # 6. Final trim
+    return text.strip()
+
+
+def _normalize(text: str) -> str:
+    """Lowercase and strip punctuation for matching."""
+    return re.sub(r"[^a-z0-9\s]", " ", text.lower()).strip()
+
+
 def _finalize_job(session: Session, job: Job, final_data: dict) -> None:
     """Write resume.json, compute ATS scores, and generate PDF."""
     resume = session.get(Resume, job.resume_id)
     target_dir = _target_dir(job, resume)
 
+    recon = get_last_output(session, job.id, "TB-101")
+    cleaned_data = _post_process_resume(final_data, recon or {})
+
     json_path = os.path.join(target_dir, "resume.json")
     with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(final_data, f, indent=2, ensure_ascii=False)
+        json.dump(cleaned_data, f, indent=2, ensure_ascii=False)
     print(f"[JSON] final resume written to {json_path}")
 
-    _run_ats_scores(job, resume or Resume(), final_data, target_dir, session)
-    _generate_pdf_for_job(job, final_data, target_dir)
+    _run_ats_scores(job, resume or Resume(), cleaned_data, target_dir, session)
+    _generate_pdf_for_job(job, cleaned_data, target_dir)
 
 
 def run_job(session: Session, job: Job) -> bool:
@@ -783,24 +970,39 @@ def run_approved(session: Session) -> None:
 
 
 # ---------------------------------------------------------------------------
-# MASTER RESUME INGESTER
+# DOMAIN RESUME LOADER
 # ---------------------------------------------------------------------------
 
-def _extract_contact(line: str) -> Dict[str, str]:
-    out: Dict[str, str] = {}
-    emails = re.findall(r"[\w.-]+@[\w.-]+\.\w+", line)
-    if emails:
-        out["email"] = emails[0]
-    phones = re.findall(r"\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}", line)
-    if phones:
-        out["phone"] = phones[0]
-    linkedins = re.findall(r"linkedin\.com/[^\s|]+", line)
-    if linkedins:
-        out["linkedin"] = linkedins[0]
-    githubs = re.findall(r"github\.com/[^\s|]+", line)
-    if githubs:
-        out["github"] = githubs[0]
-    return out
+DEFAULT_DOMAINS = ["general", "transportation", "technology", "food-service"]
+
+
+def _load_domain_resume(path: str) -> Dict[str, Any]:
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+def ingest_domain_resumes(session: Session, domain_dir: str = "domain_resumes") -> List[Resume]:
+    """Load domain-specific resume JSON files into the database as Resume rows."""
+    resumes: List[Resume] = []
+    for domain in DEFAULT_DOMAINS:
+        path = os.path.join(domain_dir, f"{domain}.json")
+        if not os.path.exists(path):
+            continue
+        data = _load_domain_resume(path)
+        existing = _first(
+            session.exec(select(Resume).where(Resume.name == domain))
+        )
+        if existing:
+            resume = existing
+            resume.parsed_json = data
+        else:
+            resume = Resume(name=domain, raw_text=json.dumps(data), parsed_json=data)
+            session.add(resume)
+        resumes.append(resume)
+    session.commit()
+    for r in resumes:
+        session.refresh(r)
+    return resumes
 
 
 def _section_header(line: str) -> Optional[str]:
@@ -827,326 +1029,15 @@ def _section_header(line: str) -> Optional[str]:
 
 
 def ingest_master(session: Session, master_path: str, resume_name: str = "master") -> Resume:
-    """Parse master.txt into normalized resume tables and return the Resume row."""
-    with open(master_path, "r", encoding="utf-8") as f:
-        raw = f.read()
-    lines = raw.splitlines()
+    """Backwards-compatible wrapper that loads domain-specific resume JSON files.
 
-    name = "Matthew Trevino"
-    title = ""
-    location = ""
-    contact_info = ""
-    email = ""
-    phone = ""
-    linkedin = ""
-    github = ""
-
-    for i, line in enumerate(lines[:10]):
-        if i == 0 and "TREVINO DOCTRINE" not in line:
-            name = line.strip().lstrip("# ").strip() or name
-        if "Location:" in line:
-            location = line.split("Location:", 1)[1].strip()
-        if "Contact:" in line or "Digital:" in line or "•" in line:
-            extracted = _extract_contact(line)
-            email = email or extracted.get("email", "")
-            phone = phone or extracted.get("phone", "")
-            linkedin = linkedin or extracted.get("linkedin", "")
-            github = github or extracted.get("github", "")
-            contact_info = contact_info or line.strip()
-        if i == 1 and not title:
-            title = line.strip()
-
-    resume = Resume(name=resume_name, raw_text=raw, parsed_json={})
-    session.add(resume)
-    session.commit()
-    session.refresh(resume)
-
-    current_section: Optional[str] = None
-    section_buffer: List[str] = []
-
-    def flush_section(section: Optional[str], buf: List[str]) -> None:
-        if not section or not buf:
-            return
-        text = "\n".join(buf).strip()
-        if section == "summary":
-            header = _first(
-                session.exec(select(ResumeHeader).where(ResumeHeader.resume_id == resume.id))
-            )
-            if header is None:
-                header = ResumeHeader(resume_id=resume.id)
-            header.name = name
-            header.email = email
-            header.phone = phone
-            header.linkedin = linkedin
-            header.github = github
-            header.location = location
-            header.contact_info = contact_info
-            header.summary = text
-            session.add(header)
-        elif section == "skills":
-            _parse_skills_block(session, resume.id, buf)
-        elif section in ("experience", "ventures", "consulting"):
-            _parse_experience_block(session, resume.id, buf)
-        elif section == "projects":
-            _parse_projects_block(session, resume.id, buf)
-        elif section == "education":
-            _parse_education_block(session, resume.id, buf)
-
-    for line in lines[1:]:
-        sec = _section_header(line)
-        if sec:
-            flush_section(current_section, section_buffer)
-            current_section = sec
-            section_buffer = []
-        else:
-            section_buffer.append(line)
-    flush_section(current_section, section_buffer)
-
-    session.commit()
-    return resume
-
-
-def _parse_skills_block(session: Session, resume_id: int, buf: List[str]) -> None:
-    """Skills are tabular: first line = category headers, then tab-separated rows."""
-    rows = [ln for ln in buf if ln.strip() and not ln.strip().startswith("-")]
-    if not rows:
-        return
-    categories = [c.strip().rstrip(":") for c in rows[0].split("\t")]
-    skill_order = 0
-    for row in rows[1:]:
-        cells = row.split("\t")
-        for idx, cell in enumerate(cells):
-            cell = cell.strip()
-            if not cell:
-                continue
-            cat = categories[idx] if idx < len(categories) else ""
-            session.add(ResumeSkill(resume_id=resume_id, skill=cell, category=cat, sort_order=skill_order))
-            skill_order += 1
-
-
-def _parse_experience_block(session: Session, resume_id: int, buf: List[str]) -> None:
-    """Parse experience blocks. Bullets may be any non-empty line before the next header."""
-    i = 0
-    existing = _all(
-        session.exec(select(ResumeExperience).where(ResumeExperience.resume_id == resume_id))
-    )
-    sort_order = len(existing)
-    while i < len(buf):
-        line = buf[i].strip()
-        if not line:
-            i += 1
-            continue
-
-        company = ""
-        role = ""
-        dates = ""
-        location = ""
-        bullets: List[str] = []
-
-        if "•" in line or ("|" in line and not line.startswith("-")):
-            if "•" in line:
-                company, _, rest = line.partition("•")
-                company = company.strip()
-                location = rest.strip()
-            else:
-                parts = [p.strip() for p in line.split("|")]
-                if len(parts) == 2 and re.search(r"20\d{2}|Present|Seasonal", parts[1]):
-                    role = parts[0]
-                    dates = parts[1]
-                else:
-                    company = parts[0]
-                    if len(parts) > 1:
-                        location = parts[1]
-            i += 1
-            if i < len(buf):
-                nxt = buf[i].strip()
-                if nxt and "|" in nxt and not nxt.startswith("-"):
-                    parts = [p.strip() for p in nxt.split("|")]
-                    if not role:
-                        role = parts[0]
-                    if not dates and len(parts) > 1:
-                        dates = parts[1]
-                    if not location and len(parts) > 2:
-                        location = parts[2]
-                    i += 1
-        else:
-            role = line
-            i += 1
-
-        while i < len(buf):
-            bl = buf[i].strip()
-            if not bl:
-                i += 1
-                continue
-            if _section_header(bl) is not None:
-                break
-            if "•" in bl and ("Inc" in bl or "LLC" in bl or "Corp" in bl or "CA" in bl or "Remote" in bl):
-                break
-            if "|" in bl and re.search(r"20\d{2}|Present|Seasonal", bl):
-                break
-            bullets.append(bl.lstrip("-• ").strip())
-            i += 1
-
-        if company or role:
-            session.add(
-                ResumeExperience(
-                    resume_id=resume_id,
-                    company=company,
-                    role=role,
-                    dates=dates,
-                    location=location,
-                    bullets=bullets,
-                    sort_order=sort_order,
-                )
-            )
-            sort_order += 1
-
-
-def _parse_projects_block(session: Session, resume_id: int, buf: List[str]) -> None:
-    """Parse project blocks:
-    Name – Subtitle | Role
-    blank
-    Description line(s)
-    - bullet(s)
+    The master_path argument is kept for CLI compatibility but is not used;
+    resumes are loaded from the domain_resumes/ directory.
     """
-    existing = _all(
-        session.exec(select(ResumeProject).where(ResumeProject.resume_id == resume_id))
-    )
-    sort_order = len(existing)
-    i = 0
-    while i < len(buf):
-        line = buf[i].strip()
-        if not line:
-            i += 1
-            continue
-
-        name = ""
-        role = ""
-        description = ""
-        bullets: List[str] = []
-
-        if any(sep in line for sep in ["–", "—", "|"]) or " - " in line:
-            for sep in ["–", "—", "|"]:
-                if sep in line:
-                    parts = [p.strip() for p in line.split(sep, 1)]
-                    name = parts[0]
-                    rest = parts[1] if len(parts) > 1 else ""
-                    if "|" in rest:
-                        role, _, desc = rest.partition("|")
-                        role = role.strip()
-                        description = desc.strip()
-                    elif "–" in rest or "—" in rest:
-                        sub, _, role_part = rest.partition("–")
-                        if not role_part and "—" in rest:
-                            sub, _, role_part = rest.partition("—")
-                        description = sub.strip()
-                        role = role_part.strip()
-                    else:
-                        description = rest
-                    break
-        else:
-            name = line
-
-        i += 1
-        while i < len(buf) and not buf[i].strip():
-            i += 1
-
-        desc_lines: List[str] = []
-        while i < len(buf):
-            bl = buf[i].strip()
-            if not bl:
-                i += 1
-                continue
-            if bl.startswith("-") or bl.startswith("•"):
-                break
-            if any(sep in bl for sep in ["–", "—", "|"]) and (
-                "Lead" in bl or "Developer" in bl or "Architect" in bl or "Engineer" in bl or "Manager" in bl
-            ):
-                break
-            desc_lines.append(bl)
-            i += 1
-        description = (description + " " + " ".join(desc_lines)).strip()
-
-        while i < len(buf):
-            bl = buf[i].strip()
-            if not bl:
-                i += 1
-                continue
-            if bl.startswith("-") or bl.startswith("•"):
-                bullets.append(bl.lstrip("-• ").strip())
-                i += 1
-            else:
-                break
-
-        if name:
-            session.add(
-                ResumeProject(
-                    resume_id=resume_id,
-                    name=name,
-                    role=role,
-                    description=description,
-                    bullets=bullets,
-                    sort_order=sort_order,
-                )
-            )
-            sort_order += 1
-
-
-def _parse_education_block(session: Session, resume_id: int, buf: List[str]) -> None:
-    in_certs = False
-    existing_edu = _all(
-        session.exec(select(ResumeEducation).where(ResumeEducation.resume_id == resume_id))
-    )
-    edu_order = len(existing_edu)
-    existing_certs = _all(
-        session.exec(select(ResumeCertification).where(ResumeCertification.resume_id == resume_id))
-    )
-    cert_order = len(existing_certs)
-    for line in buf:
-        line = line.strip()
-        if not line:
-            continue
-        if "Certifications:" in line or line.lower().startswith("certifications"):
-            in_certs = True
-            continue
-        if in_certs:
-            cert = line.lstrip("-• ").strip()
-            if cert and cert not in ("Coursework:",):
-                session.add(
-                    ResumeCertification(resume_id=resume_id, name=cert, sort_order=cert_order)
-                )
-                cert_order += 1
-            continue
-        if "Coursework:" in line:
-            continue
-        if "Associate" in line or "Bachelor" in line or "GED" in line or "College" in line or "University" in line:
-            degree = line
-            institution = ""
-            if ("College" in line or "University" in line) and "," in line:
-                institution = line
-                degree = ""
-            session.add(
-                ResumeEducation(
-                    resume_id=resume_id,
-                    degree=degree,
-                    institution=institution,
-                    location="",
-                    date="",
-                    sort_order=edu_order,
-                )
-            )
-            edu_order += 1
-        elif edu_order > 0 and ("College" in line or "University" in line or "School" in line):
-            last = _first(
-                session.exec(
-                    select(ResumeEducation)
-                    .where(ResumeEducation.resume_id == resume_id)
-                    .order_by(ResumeEducation.sort_order.desc())
-                )
-            )
-            if last and not last.institution:
-                last.institution = line
-                session.add(last)
+    resumes = ingest_domain_resumes(session, domain_dir="domain_resumes")
+    if not resumes:
+        raise RuntimeError("No domain resumes found in domain_resumes/")
+    return resumes[0]
 
 
 # ---------------------------------------------------------------------------
@@ -1266,24 +1157,22 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Resume Strike Team orchestrator")
     p.add_argument("--db", default="resume.db")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("init-db")
-    s = sub.add_parser("seed")
-    s.add_argument("--agents-dir", default="agents")
-    _add_db_arg(s)
-    i = sub.add_parser("ingest-master")
-    i.add_argument("--master-file", default="master.txt")
-    i.add_argument("--resume-name", default="master")
-    _add_db_arg(i)
-    a = sub.add_parser("add-job")
-    a.add_argument("--resume-id", type=int, required=True)
-    a.add_argument("--jd-file", required=True)
-    _add_db_arg(a)
-    r = sub.add_parser("run-approved")
-    _add_db_arg(r)
-    t = sub.add_parser("status")
-    _add_db_arg(t)
-    m = sub.add_parser("smoke")
-    _add_db_arg(m)
+
+    for cmd_name in ("init-db", "seed", "ingest-master", "add-job", "run-approved", "status", "smoke"):
+        subp = sub.add_parser(cmd_name)
+        _add_db_arg(subp)
+        if cmd_name == "seed":
+            subp.add_argument("--agents-dir", default="agents")
+        elif cmd_name == "ingest-master":
+            subp.add_argument("--master-file", default="master.txt")
+            subp.add_argument("--resume-name", default="master")
+        elif cmd_name == "add-job":
+            subp.add_argument("--resume-id", type=int, default=None)
+            subp.add_argument("--domain", default=None, choices=DEFAULT_DOMAINS,
+                               help="Pick a domain resume by name")
+            subp.add_argument("--jd-file", required=True)
+            subp.add_argument("--title", default="", help="Optional job title for output naming")
+            subp.add_argument("--no-inferred", action="store_true", help="Disable TB-100 implied-skills inference for this job")
 
     # Accept --db either before or after the subcommand.
     global_db = None
@@ -1310,10 +1199,27 @@ def main() -> None:
         elif args.cmd == "add-job":
             with open(args.jd_file) as f:
                 jd = f.read()
-            job = Job(resume_id=args.resume_id, raw_jd_text=jd, status="APPROVED")
+            resume_id = args.resume_id
+            if resume_id is None:
+                if args.domain:
+                    name = args.domain
+                else:
+                    # Default to general if no domain or resume-id provided
+                    name = "general"
+                resume = _first(session.exec(select(Resume).where(Resume.name == name)))
+                if resume is None:
+                    raise RuntimeError(f"domain resume '{name}' not found — run ingest-master first")
+                resume_id = resume.id
+            job = Job(
+                resume_id=resume_id,
+                raw_jd_text=jd,
+                status="APPROVED",
+                target_domains=[args.domain or "general"],
+                allow_inferred=not args.no_inferred,
+            )
             session.add(job)
             session.commit()
-            print(f"job {job.id} APPROVED — trigger with run-approved")
+            print(f"job {job.id} APPROVED — resume={resume_id} domain={args.domain or 'general'} inferred={job.allow_inferred} — trigger with run-approved")
         elif args.cmd == "run-approved":
             run_approved(session)
         elif args.cmd == "status":
