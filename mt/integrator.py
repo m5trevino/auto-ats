@@ -225,8 +225,8 @@ class IntegratorDendrite:
                         resume_skills.append(line)
         
         # Extract JD requirements
-        required_keywords = []
-        preferred_keywords = []
+        required_skills = []
+        preferred_skills = []
         
         # Split JD into blocks
         jd_upper = jd_text.upper()
@@ -248,27 +248,22 @@ class IntegratorDendrite:
             words = re.findall(r'[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2}', line)
             for word in words:
                 if len(word) > 2:
+                    entry = {"skill": word, "priority": 0, "mention_count": 1}
                     if any(m in line_upper for m in required_markers):
-                        required_keywords.append({
-                            "keyword": word,
-                            "priority": 8,
-                            "mention_count": 1,
-                        })
+                        entry["priority"] = 8
+                        required_skills.append(entry)
                     elif any(m in line_upper for m in preferred_markers):
-                        preferred_keywords.append({
-                            "keyword": word,
-                            "priority": 4,
-                            "mention_count": 1,
-                        })
+                        entry["priority"] = 4
+                        preferred_skills.append(entry)
         
         elapsed = (time.monotonic() - start) * 1000
         return {
-            "hard_skills": required_keywords + preferred_keywords,
+            "hard_skills": required_skills + preferred_skills,
             "soft_skills": [],
             "domain_keywords": [],
             "gatekeeper_credentials": [],
-            "required_priorities": required_keywords,
-            "preferred_priorities": preferred_keywords,
+            "required_priorities": required_skills,
+            "preferred_priorities": preferred_skills,
             "metrics": {
                 "model_id": "heuristic",
                 "prompt_tokens": 0,

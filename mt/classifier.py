@@ -69,7 +69,7 @@ _HEADER_PATTERNS = {
     "education": r"(EDUCATION|DEGREES|ACADEMIC|EDUCATIONAL BACKGROUND)",
     "certifications": r"(CERTIFICATIONS|CERTIFICATES|LICENSES|CREDENTIALS)",
     "ventures": r"(FOUNDATIONAL VENTURES|VENTURES|EMPIRE)",
-    "contact": r"(TREVINO|TREV\\?\\s*DOCTRINE|CONTACT|LOCATION|EMAIL|PHONE)",
+    "contact": r"^(TREVINO\s+DOCTRINE|CONTACT\s*:?)\s*$",
 }
 
 
@@ -78,16 +78,138 @@ def heuristic_classify(resume_text: str) -> list[dict[str, Any]]:
     
     Splits on section headers and classifies each block.
     Returns structured section dicts suitable for downstream agents.
+    
+    Contact info is extracted from pre-header content (lines before the first
+    section header) rather than being classified as a section.
     """
     if not resume_text or not resume_text.strip():
         return []
     
     lines = resume_text.split("\n")
     sections: list[dict[str, Any]] = []
+    
+    # ── Extract contact from pre-header lines ──
+    # Contact info typically appears before the first section header
+    contact_lines: list[str] = []
+    start_idx = 0
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        for pattern in _HEADER_PATTERNS.values():
+            if re.search(pattern, stripped, re.IGNORECASE):
+                # Found first header — everything before is contact block
+                if i > 0:
+                    contact_lines = [l.strip() for l in lines[:i] if l.strip()]
+                    start_idx = i
+                break
+        else:
+            continue
+        break
+    
+    # Extract contact info from pre-header block
+    contact_info: dict[str, str] = {}
+    if contact_lines:
+        for line in contact_lines:
+            email = re.search(r"[\w.-]+@[\w.-]+\.\w+", line)
+            phone = re.search(r"\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}", line)
+            linkedin = re.search(r"linkedin\.com/[^\s|]+", line)
+            github = re.search(r"github\.com/[^\s|]+", line)
+            if email:
+                contact_info["email"] = email.group(0)
+            if phone:
+                contact_info["phone"] = phone.group(0)
+            if linkedin:
+                contact_info["linkedin"] = linkedin.group(0)
+            if github:
+                contact_info["github"] = github.group(0)
+        
+        # Name: extract from contact data first, then fallback to title lines
+        if not contact_info.get("name"):
+            # Try LinkedIn URL first (e.g. linkedin.com/in/matthewtrevino1983)
+            linkedin_url = contact_info.get("linkedin", "")
+            if linkedin_url:
+                # Strip URL prefix — order matters: try /in/ first
+                parts = linkedin_url
+                for prefix in ["linkedin.com/in/", "linkedin.com/"]:
+                    parts = parts.replace(prefix, "")
+                parts = parts.strip(" /|").strip()
+                raw_name = re.sub(r"\d+$", "", parts)
+                if raw_name:
+                    # Try camelCase split first
+                    camel_name = " ".join(re.findall(r"[A-Z][a-z]*|[A-Z]+(?=[A-Z]|$)", raw_name)).strip()
+                    if len(camel_name) > 1:
+                        contact_info["name"] = camel_name.title()
+                    # Fallback: lowercase concatenated names (matthewtrevino -> Matthew Trevino)
+                    elif len(raw_name) > 4:
+                        # Try splitting at common name boundaries
+                        common_names = ["matthew", "matt", "john", "jane", "william", "james", "david",
+                                       "robert", "michael", "jennifer", "linda", "paul", "steven",
+                                       "andrew", "joshua", "kenneth", "anthony", "daniel", "peter"]
+                        lower = raw_name.lower()
+                        for cn in common_names:
+                            if lower.startswith(cn) and len(cn) < len(lower) - 2:
+                                remainder = lower[len(cn):]
+                                parts2 = " ".join(re.findall(r"[A-Z][a-z]*|[A-Z]+(?=[A-Z]|$)", remainder))
+                                if parts2:
+                                    contact_info["name"] = cn.title() + " " + parts2.title()
+                                else:
+                                    contact_info["name"] = cn.title() + " " + remainder.title()
+                                break
+                        else:
+                            contact_info["name"] = raw_name.title()
+            
+            # Try email address (e.g. mtrevino1983@gmail.com -> "Mtrevino1983")
+            email_addr = contact_info.get("email", "")
+            if not contact_info.get("name") and "@" in email_addr:
+                contact_info["name"] = email_addr.split("@")[0].title()
+            
+            # Fall back to first line that looks like a name (not a title block)
+            if not contact_info.get("name"):
+                for line in contact_lines:
+                    if not line:
+                        continue
+                    if re.search(r"[\w.-]+@[\w.-]+\.\w+", line):
+                        continue
+                    if re.search(r"\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}", line):
+                        continue
+                    if re.search(r"turlock|ca|95380|flintx|address|location\s*:", line, re.IGNORECASE):
+                        continue
+                    if re.search(r"DOCTRINE|MANIFEST|V[0-9]", line, re.IGNORECASE):
+                        continue
+                    # Skip title blocks with | separators
+                    if "|" in line:
+                        continue
+                    # A name line: short, not all one word, has spaces
+                    if len(line) < 100 and len(line.split()) >= 2 and not line.islower():
+                        contact_info["name"] = line
+                        break
+
+    # Also try the first non-header, non-blank line from the beginning
+    if not contact_info:
+        for i, line in enumerate(lines[:5]):
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if any(re.search(p, stripped, re.IGNORECASE) for p in _HEADER_PATTERNS.values()):
+                continue
+            # Looks like a name/title line
+            if len(stripped) < 100 and not stripped.islower():
+                contact_info["name"] = stripped
+                break
+    
+    # Build the contact section as JSON string (so _parse_contact can decode it)
+    if contact_info:
+        contact_raw = json.dumps(contact_info)
+    else:
+        contact_raw = ""
+    
+    # ── Classify sectioned content ──
+    remaining = "\n".join(lines[start_idx:])
+    section_lines = remaining.split("\n")
+    sections: list[dict[str, Any]] = []
     current_section: Optional[str] = None
     current_lines: list[str] = []
     
-    for line in lines:
+    for line in section_lines:
         stripped = line.strip()
         
         # Check if this line is a section header
@@ -117,6 +239,14 @@ def heuristic_classify(resume_text: str) -> list[dict[str, Any]]:
             "section_type": _SECTION_TO_LANE.get(current_section, current_section.title() + "Section"),
             "raw_content": "\n".join(current_lines).strip(),
             "confidence": 0.95,
+        })
+    
+    # Prepend contact section if we found contact info
+    if contact_raw:
+        sections.insert(0, {
+            "section_type": "ContactSection",
+            "raw_content": contact_raw,
+            "confidence": 0.90,
         })
     
     # If no sections found, treat whole text as contact + summary

@@ -316,22 +316,67 @@ def get_result(conn: sqlite3.Connection, job_id: int, agent_id: str) -> Optional
     return None
 
 
-def get_job_data(conn: sqlite3.Connection, job_id: int) -> Optional[dict]:
-    """Get all data for a job."""
+def get_job_data(conn: sqlite3.Connection, job_id: int, llm_client: Any = None) -> Optional[dict]:
+    """Get all data for a job, pre-computing SOMA v2 conversion chain.
+    
+    If SOMA chain results haven't been precomputed, runs the full chain
+    (Receptor → Classifier → Integrator → Retrograde) and caches results
+    in the job table's resume_parsed column as enriched structured data.
+    
+    This ensures agents see structured classified sections, not raw prose.
+    """
     job = conn.execute("SELECT * FROM job WHERE id=?", (job_id,)).fetchone()
     if not job:
         return None
     
     model_cfg = conn.execute("SELECT * FROM model_config WHERE job_id=?", (job_id,)).fetchone()
     
+    # Check if SOMA chain has been precomputed for this job
+    soma_data = None
+    resume_parsed_raw = job["resume_parsed"]
+    
+    if resume_parsed_raw:
+        try:
+            parsed = json.loads(resume_parsed_raw)
+            if parsed.get("_soma_chain", {}).get("structured_resume"):
+                # SOMA chain already run — use precomputed structured data
+                soma_data = parsed
+        except (json.JSONDecodeError, KeyError):
+            pass
+    
+    # If not precomputed, run SOMA chain now
+    if soma_data is None:
+        print("[→] Running SOMA v2 conversion chain before agents...")
+        soma_data = run_soma_chain(conn, job_id, job["resume_raw"], job["job_description"], llm_client)
+        if "error" in soma_data:
+            print(f"  [!] SOMA chain error: {soma_data['error']} — proceeding with raw data")
+            soma_data = None
+    
     # Build the combined data store the model sees
     data = {
         "id": job["id"],
+        # Always preserve raw text for agents that need it
         "resume_raw": job["resume_raw"],
-        "resume_parsed": json.loads(job["resume_parsed"]) if job["resume_parsed"] else None,
-        "job_description": job["job_description"],
+        # Use SOMA structured data if available, fall back to resume_parsed
+        "resume_parsed": soma_data.get("structured_resume") if soma_data else (json.loads(resume_parsed_raw) if resume_parsed_raw else None),
+        # Add SOMA chain enrichment if available
+        "jd_recon": soma_data.get("jd_recon") if soma_data else None,
+        "implied_skills": soma_data.get("implied_skills") if soma_data else None,
+        "resume_sections": soma_data.get("resume_sections") if soma_data else None,
         "allow_inferred": bool(job["allow_inferred"]),
     }
+    
+    # Cache SOMA results back to DB for reuse
+    if soma_data and not job["resume_parsed"]:
+        cache = soma_data.copy()
+        cache["_soma_chain"] = {"structured_resume": cache.pop("structured_resume", {})}
+        cache["_chain_metrics"] = cache.pop("chain_metrics", {})
+        try:
+            conn.execute("UPDATE job SET resume_parsed=? WHERE id=?",
+                        (json.dumps(cache), job_id))
+            conn.commit()
+        except Exception:
+            pass  # non-critical — don't break on DB write failure
     
     # Add previous agent results
     prev_results = conn.execute(
@@ -800,6 +845,88 @@ def main():
         status = get_status(conn, args.job_id)
         print(json.dumps(status, indent=2, default=str))
         conn.close()
+        
+    elif args.command == "soma-run":
+        # Load resume and JD text
+        resume_text = args.resume_file if args.resume_file else args.resume_text
+        jd_text = args.jd_file if args.jd_file else args.jd_text
+        if not args.resume_file and args.resume_text:
+            try:
+                with open(args.resume_text) as f:
+                    resume_text = f.read()
+            except IsADirectoryError:
+                resume_text = args.resume_text
+            except FileNotFoundError:
+                resume_text = args.resume_text
+        if not args.jd_file and args.jd_text:
+            try:
+                with open(args.jd_text) as f:
+                    jd_text = f.read()
+            except IsADirectoryError:
+                jd_text = args.jd_text
+            except FileNotFoundError:
+                jd_text = args.jd_text
+        
+        # Run SOMA chain
+        result = run_soma_chain(None, 0, resume_text, jd_text)
+        output = json.dumps(result, indent=2, default=str)
+        if args.output:
+            with open(args.output, "w") as f:
+                f.write(output)
+            print(f"[✓] SOMA chain complete. Output: {args.output}")
+        else:
+            print(output)
+        
+    elif args.command == "build-resume":
+        from mt.receptor import clean as receptor_clean
+        from mt.classifier import ClassifierDendrite, build_resume_from_sections
+        
+        with open(args.input) as f:
+            resume_text = f.read()
+        clean = receptor_clean(resume_text)
+        classifier = ClassifierDendrite(llm_client=None)
+        classified = classifier.run(clean.cleaned_text, "")
+        structured = build_resume_from_sections(classified.get("resume_sections", []))
+        structured["_chain_metrics"] = {
+            "compression": clean.compression_ratio,
+            "sections_found": clean.sections_found,
+            "dates_fixed": clean.date_normalized,
+        }
+        output = json.dumps(structured, indent=2, default=str)
+        if args.output:
+            with open(args.output, "w") as f:
+                f.write(output)
+            print(f"[✓] Structured resume: {args.output}")
+        else:
+            print(output)
+        
+    else:
+        parser.print_help()
+        else:
+            print(output)
+        
+    elif args.command == "build-resume":
+        from mt.receptor import clean as receptor_clean
+        from mt.classifier import ClassifierDendrite, build_resume_from_sections
+        
+        with open(args.input) as f:
+            resume_text = f.read()
+        clean = receptor_clean(resume_text)
+        classifier = ClassifierDendrite(llm_client=None)
+        classified = classifier.run(clean.cleaned_text, "")
+        structured = build_resume_from_sections(classified.get("resume_sections", []))
+        structured["_chain_metrics"] = {
+            "compression": clean.compression_ratio,
+            "sections_found": clean.sections_found,
+            "dates_fixed": clean.date_normalized,
+        }
+        output = json.dumps(structured, indent=2, default=str)
+        if args.output:
+            with open(args.output, "w") as f:
+                f.write(output)
+            print(f"[✓] Structured resume: {args.output}")
+        else:
+            print(output)
         
     else:
         parser.print_help()
