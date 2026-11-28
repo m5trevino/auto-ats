@@ -1,0 +1,164 @@
+{
+  "domain": "food-service",
+  "contact": {
+    "name": "Matthew Trevino",
+    "location": "Turlock, CA 95380",
+    "email": "mtrevino1983@gmail.com",
+    "phone": "(209) 417-1983",
+    "linkedin": "linkedin.com/in/matthewtrevino1983",
+    "github": "github.com/m5trevino"
+  },
+  "summary": "Operations-focused food-service professional with direct experience in high-volume kitchen leadership, inventory control, food safety compliance, and delivery logistics. Brings a systems mindset to food operations: standardizing workflows, reducing waste, and maintaining quality under pressure. Also draws on broader operations, sales, and customer-service experience.",
+  "skills": [
+    {
+      "skill": "Kitchen Operations & Meal Preparation",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Food Safety & ServSafe Compliance",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Inventory Control & Ordering",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "High-Volume Service Delivery",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Team Coordination & Training",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Quality Control & Standardization",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Customer Service & Communication",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Delivery Logistics & Route Efficiency",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "P&L Awareness & Cost Control",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Process Improvement & Workflow Design",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    }
+  ],
+  "experience": [
+    {
+      "role": "Kitchen Operations Lead & Cook",
+      "company": "The Castro Restaurant & Hotel / Placer County",
+      "dates": "11/2022 \u2013 05/2023",
+      "location": "SF & Roseville, CA",
+      "bullets": [
+        "Directed kitchen operations in high-pressure environments, managing daily meal prep for 400+ individuals.",
+        "Oversaw full-cycle inventory control and enforced strict food safety standards in compliance with ServSafe and nutritional guidelines."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Logistics & Delivery Specialist",
+      "company": "Rent-A-Center / Pizza Hut",
+      "dates": "06/2000 \u2013 10/2000",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Executed last-mile delivery operations and foundational route optimization for food and equipment deliveries.",
+        "Maintained punctuality and customer-service standards in a fast-paced delivery environment."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Operations & Customer-Facing Specialist",
+      "company": "M5 Digital, Inc.",
+      "dates": "01/2020 \u2013 Present",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Maintained accurate records and followed strict security and data-handling protocols.",
+        "Diagnosed hardware and system issues quickly to minimize downtime for local business customers."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Warehouse Associate / Package Handler",
+      "company": "OnTrac Final Mile",
+      "dates": "Seasonal",
+      "location": "Fremont, CA",
+      "bullets": [
+        "Processed high volumes of packages accurately in a time-sensitive, quality-driven warehouse environment.",
+        "Applied systematic sorting and routing logic to ensure on-time delivery."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Operations Technician",
+      "company": "Prime Shine Car Wash",
+      "dates": "02/1999 \u2013 07/1999",
+      "location": "Central CA",
+      "bullets": [
+        "Managed vehicle throughput and quality control in a high-volume automated system."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Business Operations Manager",
+      "company": "Empty Trucks / Trevino Trucking, LLC",
+      "dates": "11/2005 \u2013 03/2010",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Managed daily operations, vendor relationships, billing, and accounts receivable/payable.",
+        "Implemented communication systems and process automation to improve operational response time."
+      ],
+      "domain_tags": []
+    }
+  ],
+  "projects": [],
+  "education": [
+    {
+      "degree": "Associate of Science in Computer Science (In Progress)",
+      "institution": "Modesto Junior College, Modesto, CA",
+      "location": "",
+      "date": ""
+    }
+  ],
+  "certifications": [
+    "ServSafe Food Handler Certified",
+    "GED: (Acquired at age 17, accelerated completion)."
+  ]
+}

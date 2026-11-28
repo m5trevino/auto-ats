@@ -19,6 +19,10 @@ def calc_freshness(job):
 def safe_str(val):
     return str(val) if val is not None else ""
 
+def safe_lower(val):
+    """Lowercase a possibly-None value without raising."""
+    return str(val).lower() if val is not None else ""
+
 def normalize_pay(job):
     try:
         bs = job.get('baseSalary', {})
@@ -43,11 +47,11 @@ def calculate_score(job, tags_db):
     # Extract all possible signal strings from the job data
     signals = []
     # 1. Attributes/Tags
-    for k, v in job.get('attributes', {}).items():
+    for k, v in (job.get('attributes') or {}).items():
         if isinstance(v, str): signals.append(v.lower())
 
     # 2. Title keywords
-    title = job.get('title', '').lower()
+    title = safe_lower(job.get('title'))
 
     # Cross-reference with our vault
     quals = [x.lower() for x in tags_db.get('qualifications', [])]
@@ -70,7 +74,30 @@ def calculate_score(job, tags_db):
 def process_files(file_list):
     print(f"--- STARTING MIGRATION ON {len(file_list)} FILES ---")
 
-    conn = sqlite3.connect(DB_FILE)
+    # timeout: wait for a competing writer instead of failing instantly with
+    # "database is locked". busy_timeout is the sqlite3-module equivalent.
+    conn = sqlite3.connect(DB_FILE, timeout=30)
+    conn.execute("PRAGMA busy_timeout = 30000")
+    try:
+        return _process_files_inner(conn, file_list)
+    except Exception:
+        # Never leave a half-open write transaction behind — an abandoned
+        # connection holds the lock for the life of the process and every
+        # later writer fails with "database is locked".
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        # Always release, including on the exception path.
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _process_files_inner(conn, file_list):
     c = conn.cursor()
 
     # Ensure table exists
@@ -116,7 +143,7 @@ def process_files(file_list):
                 continue
 
             title = safe_str(job.get('title')).lower()
-            employer = job.get('employer', {}).get('name', '').lower()
+            employer = safe_str((job.get('employer') or {}).get('name')).lower()
             status = "NEW"
 
             for term in blacklist:
@@ -134,8 +161,8 @@ def process_files(file_list):
 
             c.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)", (
                 jid,
-                job.get('title', 'Unknown'),
-                job.get('employer', {}).get('name', 'Unknown'),
+                safe_str(job.get('title')) or 'Unknown',
+                safe_str((job.get('employer') or {}).get('name')) or 'Unknown',
                 safe_str(loc.get('city')),
                 safe_str(loc.get('admin1Code')),
                 freshness,
@@ -148,5 +175,4 @@ def process_files(file_list):
             if status == "NEW": stats["new"] += 1
 
     conn.commit()
-    conn.close()
     return stats

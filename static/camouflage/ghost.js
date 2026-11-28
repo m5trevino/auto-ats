@@ -3,11 +3,253 @@ let globalJobs = [];
 let currentView = 'FEED';
 let currentJobId = null;
 
-// PERSISTENCE LAYER
-let selectedModel = "auto";
-let selectedResume = "master.txt";
-let selectedPrompt = "DEFAULT";
-let selectedTemp = "0.3";
+// PERSISTENCE LAYER — selections survive page reloads
+let selectedModel = localStorage.getItem('ats_model') || "auto";
+let selectedResume = localStorage.getItem('ats_resume') || null; // resolved in loadResumes()
+let selectedPrompt = localStorage.getItem('ats_prompt') || "DEFAULT";
+let selectedTemp = localStorage.getItem('ats_temp') || "0.3";
+
+function setResume(name) {
+    selectedResume = name;
+    localStorage.setItem('ats_resume', name);
+    // keep every resume dropdown in sync
+    document.querySelectorAll('.set-resume-select').forEach(sel => { sel.value = name; });
+}
+
+// Pick a default resume when nothing has been chosen yet.
+// Prefers a junior/secondary profile (e.g. master-jr-basic.txt) over master.txt
+// so a family member's resume is not silently replaced by the primary one.
+function defaultResume(list) {
+    if (!list || list.length === 0) return "master.txt";
+    const jr = list.find(r => /(^|[^a-z])jr([^a-z]|$)/i.test(r));
+    if (jr) return jr;
+    return list.includes("master.txt") ? "master.txt" : list[0];
+}
+
+// ── PROFILE SWITCHER (navbar avatar) ───────────────────────────────────────
+let profileMap = {};   // path -> {label, short}
+
+async function loadProfiles() {
+    try {
+        const res = await fetch('/api/profiles');
+        const profiles = await res.json();
+        profiles.forEach(p => { profileMap[p.path] = p; });
+
+        const items = document.getElementById('profile-menu-items');
+        if (items) {
+            items.innerHTML = profiles.map(p => `
+                <div onclick="selectProfile('${p.path}')" class="profile-item"
+                     style="padding:9px 12px; font-size:13px; cursor:pointer; display:flex; justify-content:space-between; gap:10px;"
+                     onmouseover="this.style.background='#f3f2f1'" onmouseout="this.style.background='#fff'">
+                    <span>${p.label}</span>
+                    <span style="color:#999; font-size:11px;">${p.short}</span>
+                </div>
+            `).join('');
+        }
+        updateProfileLabel();
+    } catch (e) { console.error("Could not load profiles.", e); }
+}
+
+function updateProfileLabel() {
+    const el = document.getElementById('profile-label');
+    if (!el) return;
+    const p = profileMap[selectedResume];
+    el.textContent = p ? p.short : 'Profile';
+}
+
+function openProfileMenu(ev) {
+    ev.stopPropagation();
+    const menu = document.getElementById('profile-menu');
+    if (menu) menu.style.display = (menu.style.display === 'block') ? 'none' : 'block';
+}
+
+function selectProfile(path) {
+    setResume(path);
+    updateProfileLabel();
+    const menu = document.getElementById('profile-menu');
+    if (menu) menu.style.display = 'none';
+}
+
+document.addEventListener('click', () => {
+    const menu = document.getElementById('profile-menu');
+    if (menu) menu.style.display = 'none';
+});
+
+// ── CITY ORGANIZER ────────────────────────────────────────────────────────
+function activeCitySelect() {
+    // Cities live on the Feed tab; Generation keeps its own filter too.
+    if (currentView === 'FACTORY') return document.getElementById('factory-city-filter');
+    return document.getElementById('feed-city-filter');
+}
+
+async function loadCities(status) {
+    try {
+        const sel = activeCitySelect();
+        if (!sel) return;
+        const res = await fetch(`/api/cities?status=${status}`);
+        const cities = await res.json();
+        const keep = sel.value;
+        sel.innerHTML = '<option value="">All cities</option>' +
+            cities.filter(c => c.city && c.city !== 'Unknown')
+                  .map(c => `<option value="${c.city}">${c.city} (${c.count})</option>`).join('');
+        if (keep) sel.value = keep;
+    } catch (e) { console.error("Could not load cities.", e); }
+}
+
+// ── DENY ALL (Feed tab) ───────────────────────────────────────────────────
+async function denyAllInFeed() {
+    const count = (globalJobs || []).length;
+    if (count === 0) { alert('Feed is already empty.'); return; }
+
+    const citySel = activeCitySelect();
+    const city = citySel ? citySel.value : '';
+    const scope = city ? `in ${city}` : 'in the feed';
+    if (!confirm(`Deny all ${count} job(s) ${scope}?\n\nThey move to the Denied tab and can be restored from there.`)) return;
+
+    const btn = document.getElementById('deny-all-btn');
+    if (btn) { btn.disabled = true; btn.textContent = 'Denying…'; }
+    try {
+        const res = await fetch('/api/deny_batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(city ? { all: true, city } : { all: true })
+        });
+        const data = await res.json();
+        if (data.status === 'denied') {
+            alert(`Denied ${data.count} job(s)${city ? ` in ${city}` : ''}.`);
+            fetchFeed('NEW');
+        } else {
+            alert(`Error: ${data.reason || 'unknown'}`);
+        }
+    } catch (e) {
+        alert(`Network error: ${e.message}`);
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Deny All in Feed'; }
+    }
+}
+
+// ── BATCH SELECTION (Generation tab) ──────────────────────────────────────
+let selectedJobIds = new Set();
+let selectedProcessOptions = { model: 'auto', temp: 0.3, force: false };
+
+function toggleJobSelect(id, checked, ev) {
+    if (ev) ev.stopPropagation();
+    if (checked) selectedJobIds.add(id); else selectedJobIds.delete(id);
+    const card = document.getElementById(`card-${id}`);
+    if (card) card.classList.toggle('selected', checked);
+    updateSelectedCount();
+}
+
+function toggleSelectAll(checked) {
+    selectedJobIds.clear();
+    (globalJobs || []).forEach(j => {
+        const cb = document.getElementById(`sel-${j.id}`);
+        const card = document.getElementById(`card-${j.id}`);
+        if (checked) { selectedJobIds.add(j.id); if (cb) cb.checked = true; if (card) card.classList.add('selected'); }
+        else { if (cb) cb.checked = false; if (card) card.classList.remove('selected'); }
+    });
+    updateSelectedCount();
+}
+
+function updateSelectedCount() {
+    const el = document.getElementById('selected-count');
+    if (el) el.textContent = `${selectedJobIds.size} selected`;
+}
+// ── BATCH PROCESSING + LIVE HUD ───────────────────────────────────────────
+let batchPoller = null;
+
+async function processSelected() {
+    const ids = Array.from(selectedJobIds);
+    if (ids.length === 0) { alert('Select at least one job in the list.'); return; }
+    if (!confirm(`Run tailoring on ${ids.length} job(s) with profile "${document.getElementById('profile-label').textContent}"?`)) return;
+
+    const header = document.getElementById('detail-header');
+    const model = header?.querySelector('.set-model-select')?.value || 'auto';
+    const temp = header?.querySelector('.set-temp-slider')?.value || 0.3;
+
+    showBatchHud(ids.length, model);
+    try {
+        const res = await fetch('/api/process_batch', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                ids: ids, model: model, temp: parseFloat(temp),
+                resume_file: selectedResume, force: false
+            })
+        });
+        const data = await res.json();
+        if (data.status !== 'started') {
+            alert(`Could not start: ${data.reason || 'unknown'}`);
+            hideBatchHud();
+            return;
+        }
+        startBatchPolling();
+    } catch (e) {
+        alert(`Network error: ${e.message}`);
+        hideBatchHud();
+    }
+}
+
+function showBatchHud(total, model) {
+    const hud = document.getElementById('batch-hud');
+    if (!hud) return;
+    hud.style.display = 'block';
+    document.getElementById('hud-title').textContent = 'PROCESSING';
+    document.getElementById('hud-model').textContent = `model: ${model || 'auto'} • profile: ${document.getElementById('profile-label').textContent}`;
+    document.getElementById('hud-current').textContent = 'starting...';
+    document.getElementById('hud-bar').style.width = '0%';
+    document.getElementById('hud-stats').innerHTML = `<span>done: 0</span><span>failed: 0</span><span>total: ${total}</span>`;
+    document.getElementById('hud-log').style.display = 'none';
+    document.getElementById('hud-log').innerHTML = '';
+    document.getElementById('hud-cancel').style.display = 'block';
+    document.getElementById('hud-spinner').style.display = 'flex';
+}
+
+function hideBatchHud() {
+    const hud = document.getElementById('batch-hud');
+    if (hud) hud.style.display = 'none';
+}
+
+function startBatchPolling() {
+    if (batchPoller) clearInterval(batchPoller);
+    batchPoller = setInterval(pollBatch, 1500);
+}
+
+async function pollBatch() {
+    try {
+        const res = await fetch('/api/batch_status');
+        const s = await res.json();
+        document.getElementById('hud-current').textContent = s.current || (s.running ? 'working...' : 'finished');
+        const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+        document.getElementById('hud-bar').style.width = pct + '%';
+        document.getElementById('hud-stats').innerHTML =
+            `<span>done: ${s.done}</span><span>failed: ${s.failed}</span><span>total: ${s.total}</span>`;
+
+        const log = document.getElementById('hud-log');
+        if (s.results && s.results.length) {
+            log.style.display = 'block';
+            log.innerHTML = s.results.map(r =>
+                `<div style="color:${r.status === 'ok' ? '#137333' : '#b71b1b'};">` +
+                `${r.status === 'ok' ? '✓' : '✗'} ${r.label}${r.score != null ? ` (${r.score})` : ''}` +
+                `${r.error ? ' — ' + r.error : ''}</div>`
+            ).join('');
+            log.scrollTop = log.scrollHeight;
+        }
+
+        if (!s.running) {
+            clearInterval(batchPoller); batchPoller = null;
+            document.getElementById('hud-title').textContent = s.failed > 0 ? 'FINISHED (with errors)' : 'FINISHED';
+            document.getElementById('hud-spinner').style.display = 'none';
+            document.getElementById('hud-cancel').style.display = 'none';
+            fetchFeed(currentView === 'FACTORY' ? 'GENERATION' : 'NEW');
+        }
+    } catch (e) { console.error('batch poll failed', e); }
+}
+
+async function cancelBatch() {
+    await fetch('/api/batch_cancel', {method: 'POST'});
+    document.getElementById('hud-current').textContent = 'cancelling...';
+}
 
 document.addEventListener("DOMContentLoaded", () => {
     switchView('FEED');
@@ -48,8 +290,13 @@ async function loadResumes() {
             const options = resumes.map(r => `<option value="${r}">${r}</option>`).join('');
             selects.forEach(sel => {
                 sel.innerHTML = options;
-                sel.value = selectedResume; // Use persistent value
-                sel.onchange = (e) => { selectedResume = e.target.value; };
+                // Restore persisted choice, else fall back to the preferred default
+                if (!selectedResume || !resumes.includes(selectedResume)) {
+                    selectedResume = defaultResume(resumes);
+                    localStorage.setItem('ats_resume', selectedResume);
+                }
+                sel.value = selectedResume;
+                sel.onchange = (e) => { setResume(e.target.value); };
             });
         }
     } catch (e) { console.error("Could not load resumes.", e); }
@@ -120,8 +367,19 @@ async function fetchFeed(status = 'NEW') {
     await loadModels();
     await loadProvider();
     await loadResumes();
-    const res = await fetch(`/api/jobs?status=${status}`);
+    await loadProfiles();
+    await loadCities(status);
+
+    const citySel = activeCitySelect();
+    const city = citySel ? citySel.value : '';
+    let url = `/api/jobs?status=${status}`;
+    if (city) url += `&city=${encodeURIComponent(city)}`;
+
+    const res = await fetch(url);
     globalJobs = await res.json();
+
+    const fc = document.getElementById('feed-count');
+    if (fc) fc.textContent = `${globalJobs.length} job(s) in feed`;
 
     renderFeedList(globalJobs);
     if (globalJobs.length > 0) {
@@ -299,16 +557,64 @@ async function syncIntel() {
     const files = await filesRes.json();
     if (files.length === 0) return alert("No new intel files found.");
 
-    if (!confirm(`Found ${files.length} intel files. Sync now?`)) return;
+    // Let the user pick which files to sync instead of importing everything.
+    const picker = document.getElementById('intel-picker-modal');
+    const list = document.getElementById('intel-picker-list');
+    if (!picker || !list) return alert("Picker UI missing.");
+
+    list.innerHTML = files.map((f, i) => `
+        <label style="display:flex; align-items:center; gap:8px; padding:6px 0; font-size:13px;">
+            <input type="checkbox" class="intel-file-cb" value="${f.path}" data-count="${f.count}" checked>
+            <span style="flex:1;">
+                <strong>${f.name}</strong>
+                <span style="color:#666;"> — ${f.count} jobs, ${f.size_kb} KB</span>
+            </span>
+        </label>
+    `).join('');
+
+    document.getElementById('intel-picker-status').textContent = '';
+    picker.style.display = 'flex';
+}
+
+function closeIntelPicker() {
+    const picker = document.getElementById('intel-picker-modal');
+    if (picker) picker.style.display = 'none';
+}
+
+function toggleAllIntelFiles(checked) {
+    document.querySelectorAll('.intel-file-cb').forEach(cb => { cb.checked = checked; });
+}
+
+async function confirmIntelImport() {
+    const cbs = Array.from(document.querySelectorAll('.intel-file-cb'));
+    const chosen = cbs.filter(cb => cb.checked).map(cb => cb.value);
+    const statusEl = document.getElementById('intel-picker-status');
+
+    if (chosen.length === 0) {
+        statusEl.style.display = 'block';
+        statusEl.style.color = '#b71b1b';
+        statusEl.textContent = 'Select at least one file.';
+        return;
+    }
+
+    statusEl.style.display = 'block';
+    statusEl.style.color = '#137333';
+    statusEl.textContent = `Importing ${chosen.length} file(s)...`;
 
     const res = await fetch('/api/migrate', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({files: files})
+        body: JSON.stringify({files: chosen})
     });
     const data = await res.json();
-    alert(`SYNC COMPLETE: ${data.stats.new} New Targets Acquired.`);
-    fetchFeed('NEW');
+
+    if (data.status === 'success' || data.stats) {
+        statusEl.textContent = `DONE: ${data.stats.new} new, ${data.stats.skipped} skipped, ${data.stats.blacklisted} blacklisted.`;
+        fetchFeed('NEW');
+    } else {
+        statusEl.style.color = '#b71b1b';
+        statusEl.textContent = `Error: ${data.error || 'unknown'}`;
+    }
 }
 
 async function dismissJob(id) {
@@ -346,10 +652,15 @@ function renderFeedList(jobs) {
         const card = document.createElement('div');
         card.className = 'job-card';
         card.id = `card-${job.id}`;
+        const showSelect = (currentView === 'FACTORY');
         card.innerHTML = `
-            <div style="display:flex; justify-content:space-between;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start;">
                 <div class="badge-new">${job.status}</div>
-                <div style="font-weight:bold; color:#2557a7; font-size:12px;">SCORE: ${job.score}</div>
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <div style="font-weight:bold; color:#2557a7; font-size:12px;">SCORE: ${job.score}</div>
+                    ${showSelect ? `<input type="checkbox" class="job-select" id="sel-${job.id}"
+                           onclick="toggleJobSelect('${job.id}', this.checked, event)">` : ''}
+                </div>
             </div>
             <div class="job-title">${job.title}</div>
             <div class="job-company">${job.company}</div>
@@ -358,9 +669,15 @@ function renderFeedList(jobs) {
             <div id="smuggler-${job.id}" style="margin-top:12px;"></div>
         `;
         card.addEventListener('click', () => loadDetail(job.id));
+        if (showSelect && selectedJobIds.has(job.id)) {
+            card.classList.add('selected');
+            const cb = card.querySelector('.job-select');
+            if (cb) cb.checked = true;
+        }
         container.appendChild(card);
         smuggleTags(job.id);
     });
+    updateSelectedCount();
 }
 
 async function loadDetail(id) {
@@ -561,7 +878,7 @@ async function saveResume() {
             await loadResumes();
             const sel = header.querySelector('.set-resume-select');
             if (sel) sel.value = data.path;
-            selectedResume = data.path;
+            setResume(data.path);
             if (pasteArea) pasteArea.value = '';
             if (fileInput) fileInput.value = '';
         } else {

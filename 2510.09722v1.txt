@@ -1,0 +1,869 @@
+                                         Layout-Aware Parsing Meets Efficient LLMs: A Unified, Scalable
+                                         Framework for Resume Information Extraction and Evaluation
+                                                          Fanwei Zhu∗                                         Jinke Yu†                                Zulong Chen†
+                                                     zhufw@hzcu.edu.cn                             yujinke.yjk@alibaba-inc.com                  zulong.czl@alibaba-inc.com
+                                                   Hangzhou City University                               Alibaba Group                               Alibaba Group
+                                                      Hangzhou, China                                    Hangzhou, China                             Hangzhou, China
+
+                                                          Ying Zhou‡                                         Junhao Ji†                                 Zhibo Yang§
+                                                   zhouying@zhejianglab.org                        jijunhao.jjh@alibaba-inc.com                  yangzhibo450@gmail.com
+                                                         Zhejiang Lab                                     Alibaba Group                               Alibaba Cloud
+arXiv:2510.09722v1 [cs.CL] 10 Oct 2025
+
+
+
+
+                                                       Hangzhou, China                                   Hangzhou, China                             Hangzhou, China
+
+                                                        Yuxue Zhang†                                      Haoyuan Hu¶                                 Zhenghao Liu∥
+                                                  yuxue.zyx@alibaba-inc.com                       haoyuan.huhy@antgroup.com                    liuzhenghao@mail.neu.edu.cn
+                                                        Alibaba Group                                     Ant Group                               Northeastern University
+                                                      Hangzhou, China                                  Hangzhou, China                               Shenyang, China
+
+                                         Abstract                                                                    provide the deep semantic understanding needed for robust extrac-
+                                         Automated resume information extraction is critical for scaling             tion, but their high inference latency and computational expense are
+                                         talent acquisition, yet real-world deployment faces three major             often prohibitive for real-time, large-scale deployment. An effective
+                                         challenges: the extreme heterogeneity of resume layouts and con-            industrial system must therefore bridge this gap, delivering state-
+                                         tent, the high cost and latency of large language models (LLMs), and        of-the-art accuracy without compromising on production efficiency
+                                         the lack of standardized datasets and evaluation tools. In this work,       and cost.
+                                         we present a layout-aware and efficiency-optimized auto-extraction          Challenges. Specifically, building a practical resume analysis sys-
+                                         and evaluation framework to addresses all three challenges. Our             tem at industrial scale requires addressing three key challenges
+                                         system combines a fine-tuned layout parser to normalize diverse
+                                         document formats, an inference-efficient LLM extractor based on             • Layout and content heterogeneity: Resumes submitted by candi-
+                                         parallel prompting and instruction tuning, and a robust two-stage             dates are highly diverse in both structure and content. Many
+                                         automated evaluation framework supported by new benchmark                     contain important information embedded in images or use com-
+                                         datasets. Extensive experiments show that our framework signifi-              plex, multi-column formats that disrupt standard reading order,
+                                         cantly outperforms strong baselines in both accuracy and efficiency.          making consistent parsing difficult.
+                                         In particular, we demonstrate that a fine-tuned compact 0.6B LLM            • High cost and latency of LLMs: While LLMs offer strong extraction
+                                         achieves top-tier accuracy yet significantly reduces inference la-            capabilities, directly applying them to raw text leads to high
+                                         tency and computational cost. The system is fully deployed in Al-             latency and token usage, which is costly and unsuitable for real-
+                                         ibaba’s intelligent HR platform, supporting real-time applications            time, large-scale applications.
+                                         across business units.                                                      • Lack of data and evaluation tools: Due to privacy concerns, high-
+                                                                                                                       quality annotated resume datasets are rare. Evaluating extraction
+                                         Keywords                                                                      quality, especially for list-style entities like work experience, is
+                                                                                                                       hard to do manually at scale, calling for automated and reliable
+                                         Layout-Aware Parser, Parallel Prompt Routing, Automatic Resume
+                                                                                                                       evaluation frameworks.
+                                         Analysis
+                                                                                                                        In this work, we present a practical, layout-aware, and efficiency-
+                                                                                                                     optimized framework for automatic resume extraction and evalua-
+                                         1    Introduction                                                           tion. Our system addresses the above challenges through the follow-
+                                         The ability to efficiently and accurately screen resumes has become         ing key components: First, we introduce a unified layout parsing
+                                         a critical part of the recruitment process in modern enterprises.           model that fuses PDF metadata with OCR content and employs
+                                         However, manual review is slow, costly, and prone to error, making          a fine-tuned resume layout parser to reconstruct a semantically
+                                         it impractical for industrial use. While automated resume analy-            coherent reading order from diverse, often multi-column resume
+                                         sis offers a solution, existing methods often struggle to balance           layouts. Second, to enable efficient LLM-extraction, we adopt a task
+                                         accuracy, latency, and computational cost.                                  decomposition strategy with index-based pointer outputs, reducing
+                                             Early resume parsing systems, built on handcrafted rules or tradi-      both token usage and response time. On top of this, we fine-tune a
+                                         tional statistical models [6, 22], offer fast processing but fail to gen-   compact 0.6B model using instruction supervision, enabling high
+                                         eralize across the vast diversity of linguistic styles and visual layouts   accuracy at low cost. Third, we develop a two-stage evaluation
+                                         found in real-world resumes. Conversely, modern LLMs [4, 9, 11]             framework using the Hungarian algorithm for entity alignment
+Conference’17, July 2017, Washington, DC, USA            Fanwei Zhu, Jinke Yu, Zulong Chen, Ying Zhou, Junhao Ji, Zhibo Yang, Yuxue Zhang, Haoyuan Hu, and Zhenghao Liu
+
+
+and multi-strategy field matching. This enables robust, fine-grained                    approach by explicitly incorporating PDF-specific layout features
+assessment without human involvement.                                                   (e.g., font size, coordinates) into both their SVM-based block classi-
+   Extensive experiments on a synthetic dataset with diverse lay-                       fier and their CRF-based field extractor. More recently, Zu et al. [24]
+outs and a complex real-world resume dataset demonstrate that                           modernized this pipeline by replacing feature-engineered models
+our system consistently outperforms state-of-the-art baselines in                       with neural networks. Their system first employs neural classifiers
+accuracy and efficiency. Notably, our fine-tuned Qwen3-0.6B-SFT                         for a sophisticated line-by-line segmentation of the resume into text
+model surpasses the accuracy of top-tier models like Claude-4 while                     blocks, which are then processed by a BiLSTM-CNN-CRF model
+offering 3–4× faster inference. The complete system is deployed                         for final entity extraction. Beyond direct extraction, research has
+within Alibaba Group’s intelligent HR platform, where it supports                       also explored more complex and application-oriented tasks. For
+real-time parsing with high throughput across multiple business                         instance, Pawar et al. [16] moved beyond simple NER to tackle the
+units.                                                                                  extraction of complex, N-ary, cross-sentence relations, using a joint
+                                                                                        hierarchical neural model. Daryani et al.[7] built an end-to-end can-
+Contributions. In summary, our key contributions are as follows:
+                                                                                        didate ranking system using an NLP parser followed by IR-based
+• We propose a unified, layout-aware resume parsing framework                           resume-to-job matching. Ali et al. [2] focused on document-level
+  that robustly handles layout and content heterogeneity.                               classification to sort resumes into job categories using SVMs.
+• We design an inference-efficient LLM extraction strategy and                              While prior methods have advanced the field, our work uniquely
+  fine-tune a compact model to achieve competitive accuracy at                          targets the practical challenges of deploying resume extraction
+  low latency and cost.                                                                 systems in real-world hiring workflows. We explicitly address the
+• We introduce a robust two-stage automated evaluation protocol                         layout and content heterogeneity of resumes, the high latency and
+  for field-level performance measurement.                                              cost of LLM inference at scale, and the inefficiency of manual eval-
+• We open-source the full pipeline, along with the datasets to pro-                     uation—enabling accurate, scalable, and production-ready resume
+  mote future research and practical adoption.1                                         analysis for industrial use.
+
+2    Related work
+                                                                                         3     Approach
+Rich document understanding. Resume information extraction                               Our layout-aware automatic resume information extraction system
+is closely related to the broader field of visually-rich document                        follows a three-stage architecture as illustrated in Figure 1. First,
+understanding. Traditional NLP models, which process text as a 1D                        a Layout-Aware Parsing and Regeneration stage performs hybrid
+sequence, often fail on semi-structured documents like resumes,                          content fusion (integrating PDF metadata and OCR) and uses a
+invoices, and forms. Recent advances in this area have been driven                       fine-tuned layout regenerator to re-order text from complex, multi-
+by multimodal models that jointly captured textual content and                           column layouts into a single, indexed sequence. Second, a Paral-
+layout structure. Xu et al. [20] introduced a pre-training model Lay-                    lelized, Instruction-Tuned LLM Extractor processes this normalized
+outLM that integrates text content with bounding box information,                        text, using parallelized task decomposition and an index-based
+overcoming limitations of purely text-based NLP models on various                        pointer mechanism with our Qwen-0.6B-SFT model to balance high
+document understanding tasks. LayoutLMv2 [21] further enhanced                           accuracy with low-latency inference. Finally, a Two-Stage Auto-
+this approach by incorporating visual features from raw document                         mated Evaluation framework ensures objective assessment by first
+images alongside text and layout signals. LayoutLMv3 [10] unified                        using the Hungarian algorithm for robust entity alignment and
+token and patch representations in a single Transformer, demon-                          then applying a multi-strategy matching logic for a fine-grained,
+strating improved multimodal reasoning.                                                  field-level comparison.
+   Recent efforts have also explored more efficient alternatives.
+Wang et al. [19] proposed to integrate spatial structure into a lan-
+guage model using disentangled attention, avoiding the use of a
+                                                                                         3.1     Layout-Aware Parsing and Regeneration
+heavy vision encoder. Zhang et al. [23] focused on training-free                        3.1.1 PDF Parser: Text Extraction & Fusion. Resume files submit-
+prompting strategies for LLMs, using entity, layout, and document                       ted by candidates vary widely in format such as PDF, Word, etc..
+similarities to construct more effective in-context examples.                           To support consistent downstream processing, we first convert all
+                                                                                        files to PDF for unified processing. However, PDF resumes still in-
+Automatic Resume Analysis. The automated analysis of resumes                            clude challenges such as embedded images, non-standard fonts, and
+has a rich history, with research evolving from traditional rule-                       custom encodings that hinder reliable text extraction. To address
+based systems to modern neural models. Early approaches framed it                       this, we adopt a hybrid content extraction strategy that combines
+as a Named Entity Recognition (NER) problem and solved it with hi-                      metadata-based parsing with OCR.
+erarchical extraction pipelines. For example, Yu et al. [22] proposed
+a two-pass cascaded hybrid model that first used a Hidden Markov                         Hybrid PDF Content Extraction. We extract available metadata
+Model (HMM) to segment the resume into general sections (e.g.,                           from the PDF, which typically includes structured text content
+Education, Experience) and then applied specialized models (HMM                          and associated positional metadata (e.g., bounding boxes) for each
+or SVM) within each block. Chen et al. [6] advanced the cascaded                         text object. In parallel, we render each PDF page into an image
+                                                                                         and identify candidate image regions by masking out known text
+1 The code and dataset will be released at Alibaba Open Source: https://github.com/      regions using metadata bounding boxes. Remaining unmasked areas
+ALIBABA upon completion of the internal approval process.                                are treated as image regions and processed with a state-of-the-art
+Layout-Aware Parsing Meets Efficient LLMs: A Unified, Scalable Framework for Resume Information Extraction and Evaluation Conference’17, July 2017, Washington, DC, USA
+
+
+                           I. Layout-Aware Parsing and Regeneration                                         II. Parallelized Instruction-Tuned LLM Extractor                       III. Two-Stage Evaluation
+
+                                                                                                                                                                                       Ground-Truth Results
+                                                                                Content Fusion
+
+                                          PDF META DATA
+
+
+
+
+                                                                                                                                                    Training
+                                                                                                                                                                                        Entity Alignment
+                                         TEXT BLOCK MASKED
+                                                                                                                                                                                      (Hungarian Algorithm)
+
+
+
+                                                                                                                                                                                         Multi-Strategy
+                                                 Hierarchical Re-ordering           Indexed Linearization
+                                                                                                                                                                                         Fields Matching
+                                                                                                                                           SFT-Qwen-0.6B
+
+
+
+
+                                          INTER-SEGMENT         INTRA-SEGMENT                                                                                  Extracted Results           Exact Matches
+
+
+
+
+                  Figure 1: Overview of the layout-aware, LLM-powered resume extraction and evaluation pipeline.
+
+
+OCR engine. The OCR results are then spatially aligned back to                                                  avoids the burden of fine-grained labeling while effectively captur-
+their corresponding coordinates within the document.                                                            ing internally linear blocks.
+Content Fusion. The final step in this stage is to fuse the textual                                             Hierarchical Re-ordering and Indexed Linearization. After
+content obtained from the metadata-based PDF parsing with OCR-                                                  segmenting each document into layout regions (also referred to as
+derived image region text. The result is a single, layout-aware set                                             big blocks), we impose a two-level hierarchical sorting strategy to
+of content primitives. Each primitive is a tuple containing a text                                              regenerate a uniform layout with consistent reading order:
+string and its corresponding bounding box coordinates (text, 𝑥𝑚𝑖𝑛 ,
+𝑦𝑚𝑖𝑛 , 𝑥𝑚𝑎𝑥 , 𝑦𝑚𝑎𝑥 ). This fusion ensures that all textual information                                          • Inter-segment sorting: The detected layout segments are sorted
+from the resume is captured, creating a complete, but structurally                                                globally according to their visual positions (i.e., the coordinates
+unordered collection of resume content that serves as the input for                                               of their top-left corners), following a standard top-to-bottom, left-
+our layout unification stage.                                                                                     to-right rule. This establishes the high-level reading flow, such
+                                                                                                                  as processing the main content column before a right-aligned
+                                                                                                                  sidebar if they start at the same vertical position.
+3.1.2 Layout Regeneration: Fine-tuned Layout Parser & Unification.                                              • Intra-segment text block sorting: Within each layout segment,
+Having obtained a complete but unordered set of text primitives, the                                              we further sort the individual text primitives (i.e., text blocks)
+next critical task is to reconstruct a semantically coherent reading                                              that fall within its boundaries. This local sort also follows the
+flow.                                                                                                             top-to-bottom, left-to-right principle, arranging the lines and
+   Our empirical analysis shows that approximately 20% of resumes                                                 words into a coherent, readable sequence.
+employ non-linear, multi-column layouts that break the standard
+top-to-bottom, left-to-right reading flow. This makes content-level                                                These sorted blocks are concatenated to form a single, linearized
+parsing alone insufficient; layout understanding and unification                                                text stream that conforms to human reading patterns. Noticeably,
+are essential. Conventional document layout analysis requires fine-                                             when constructing this sequence, we assign a unique, sequential
+grained annotations, which are costly and impractical for privacy-                                              index (i.e., a line number) to each line in the text block. This in-
+sensitive resume data. To address this, we propose a lightweight                                                dexing brings significant efficiency gain as we will discuss in the
+layout reconstruction approach that segments resumes into logi-                                                 subsequent information extraction stage (Section 3.3).
+cally coherent blocks and reorders them hierarchically to produce
+a unified reading sequence.                                                                                     3.2       Parallelized Instruction-Tuned LLM
+Layout Segments Identification. We frame the problem of iden-                                                             Extractor
+tifying layout regions (e.g., sidebars, main content columns) as                                                With layout unification completed, the document is converted into
+an object detection task with a simplified objective: to partition                                              an indexed, linear text sequence. The final step is to extract struc-
+a non-linear page into a set of smaller, linearly-structured layout                                             tured key-value information suitable for automated recruitment
+segments. A segment is considered linear if its internal content can                                            systems. To achieve higher accuracy and robustness, our framework
+be correctly read by a simple top-to-bottom, left-to-right sort.                                                leverages the advanced understanding and reasoning of LLMs to
+   To achieve this, we fine-tune the YOLOv10 object detection                                                   design an LLM-based extraction strategy with a particular focus on
+model [18] for the resume domain. We construct a resume-specific                                                the efficiency optimizations.
+segmentation dataset of around 500 resumes, annotating only the
+bounding boxes of the major layout segments required to enforce                                                 3.2.1 Parallelized Extraction via Task Decomposition. Our primary
+linearity within each box. This lightweight annotation strategy                                                 goal is to extract four categories of resume content essential for
+Conference’17, July 2017, Washington, DC, USA    Fanwei Zhu, Jinke Yu, Zulong Chen, Ying Zhou, Junhao Ji, Zhibo Yang, Yuxue Zhang, Haoyuan Hu, and Zhenghao Liu
+
+
+downstream HR applications: Basic Information (e.g., name, con-                 formats and content styles. Further construction details are pro-
+tact details, location), Work Experience (e.g., company, title, dates,          vided in Appendix B. After fine-tuning, the adapted Qwen-0.6B
+description), and Education Background (e.g., institution, degree,              model achieves strong extraction accuracy comparable to much
+major, dates). A naïve approach would be to prompt the LLM to ex-               larger LLMs, while maintaining high inference efficiency, making it
+tract all fields in a single pass. However, this method is suboptimal,          practical and scalable for real-time resume information extraction
+as complex prompts requiring the model to identify disparate types              in industrial deployment.
+of information simultaneously can degrade performance. Instead,
+                                                                                Output Formatting. To decide the suitable output format, we
+we adopt a parallelized task decomposition strategy, decomposing
+                                                                                conducted experiments comparing several formats and adopt JSON
+the task into three independent sub-tasks, one for each information
+                                                                                as the output format. While alternatives like YAML or Markdown
+category. The complete, linearized resume text is processed in three
+                                                                                reduce token length, JSON yields the most stable results, likely
+parallel threads, with each thread invoking the LLM with a highly
+                                                                                due to Qwen’s fine-tuning on JSON-style data. Instead of using
+specialized prompt tailored to its specific extraction target. For
+                                                                                JSON-compatible decoding modes (e.g., automaton decoder), which
+example, the prompt for basic information extraction explicitly re-
+                                                                                often compromise the model’s parsing capabilities, we adopt a
+quests name, phone, email, etc., while the work experience prompt
+                                                                                prompt-based strategy that naturally guides the model to pro-
+specifies extraction of job titles, time spans, and description. This
+                                                                                duce valid JSON and apply lightweight string-based extraction
+parallelized, decomposed approach not only improves extraction
+                                                                                (e.g., text.find("{") and text.rfind("}")) to retrieve valid JSON blocks.
+accuracy but also significantly reduces end-to-end latency. Example
+prompts are provided in Appendix A.                                              3.2.3 Post-Processing and Data Refinement. As the raw model out-
+Index-based Pointer Mechanism. To further address the chal-                      puts often contain formatting inconsistencies or hallucinated con-
+lenges of high latency and content drift when extracting long, de-               tent, we further implement a multi-stage post-processing and data
+scriptive fields (e.g., work description, project description), we apply         refinement pipeline to enhance the data fidelity. The process con-
+a key optimization of index-based pointer mechanism in our frame-                sists of four key stages:
+work. Rather than prompting the LLM to generate the full verbatim                • Grounded content re-extraction: To mitigate content drift in long-
+content, a process that is slow, token-intensive, and prone to genera-             form fields (e.g., job or project descriptions), we use the line indices
+tive errors like paraphrasing or hallucination, we explicitly prompt               returned by the LLM as pointers to re-extract all descriptive
+it to return a line number range (e.g., [15, 25]) referencing the                  text directly from the original source document, eliminating any
+indexed text from our layout regeneration stage (Section 3.1.2).                   content drift introduced by the model.
+   This transforms the task for the LLM from a complex, open-                    • Domain-specific normalization: We apply a set of domain-specific
+ended generative task into a much simpler and more constrained                     cleaning and normalization rules to standardize volatile fields,
+span identification task, offering two major benefits:                             such as normalizing diverse date formats and removing suffix
+                                                                                   noise in organization names.
+• Efficiency: Returning index ranges requires only a few tokens,                 • Context-aware de-duplication: We identify and filter redundant
+  significantly reducing inference time and cost compared to gen-                  entries, such as a project that is also mentioned within a work
+  erating full descriptions.                                                       experience, by comparing the source text spans (i.e., line number
+• Content Fidelity: During our post-processing stage, we use these                 ranges) of all extracted entities.
+  returned indices to re-extract the exact text block from the origi-            • Source text verification: Finally, we perform a verification step for
+  nal source document, guaranteeing 100% content fidelity.                         every extracted record, discarding any entity whose key identify-
+                                                                                   ing fields (e.g., company name and job title) cannot be found in the
+3.2.2 Model Selection and Fine-Tuning. Although large language
+                                                                                   original document text, thereby pruning model hallucinations.
+models such as GPT-4o and Qwen-max exhibit strong generaliza-                       Through this rigorous four-stage pipeline, we transform raw
+tion and semantic capabilities, their high latency and inference cost            LLM outputs into clean, trustworthy, and application-ready struc-
+are often prohibitive for real-time, large-scale enterprise applica-             tured data that faithfully reflects the content of the original docu-
+tions. In contrast, compact models like Qwen-0.6B offer significantly            ment.
+faster inference (approximately 150 tokens per second), enabling
+them to process a typical resume (300–400 tokens) in 1–2 seconds
+                                                                                 3.3     Two-Stage Automatic Evaluation
+per extraction sub-task. However, the lightweight Qwen-0.6B lacks
+sufficient performance for complex extraction tasks due to limited              After extracting the key information, another critical task is to
+capacity.                                                                       evaluate the accuracy of extraction. Manual evaluation is impracti-
+   To address this, we fine-tune Qwen-0.6B on a carefully con-                  cal for large-scale system development as it is prohibitively time-
+structed supervised dataset tailored for resume parsing. The su-                consuming, expensive, and often subject to human inconsistency.
+pervised fine-tuning (SFT) dataset consists of 15,500 resumes and               To enable efficient comparison and provide objective, reliable re-
+59,500 instruction-based training samples. Each training sample                 sults, an automated evaluation methodology is essential.
+is represented as a triplet of (instruction, input, output), where                 For clarity, we define two key terms in resume information ex-
+the instruction specifies the extraction task (e.g., extracting work            traction:
+experience), the input is the indexed resume text, and the output                • An Entity refers to a complete block of information. For example,
+is corresponding human-verified JSON-format label. The dataset                     a single "Work Experience" or one "Education History" entry is
+combines both synthetic and real-world resumes covering diverse                    considered one entity.
+Layout-Aware Parsing Meets Efficient LLMs: A Unified, Scalable Framework for Resume Information Extraction and Evaluation Conference’17, July 2017, Washington, DC, USA
+
+
+• A Field refers to a specific attribute within an entity. For a "Work                 To validate the reliability of this automatic evaluation framework,
+   Experience" entity, its fields would be company name, position,                     we conducted human verification on a subset of results. The eval-
+   start date, end date, and description.                                              uation consistently aligned with human judgment, confirming its
+    Our primary evaluation challenge is to accurately compare the                      effectiveness in producing accurate matching outcomes.
+list of entities, along with their fields predicted by our model against                  Finally, we aggregate the field-level matching outcomes across all
+a ground truth list. However, designing such an automatic evalua-                      evaluated resumes to compute quantitative performance metrics for
+tion model is non-trivial. A naive approach, such as a one-to-one                      each field. Such per-field evaluation not only aggregates to overall
+comparison of entities based on their sequential order often fails                     extraction quality but also highlights field-specific weaknesses-
+due to the following challenges:                                                       offering valuable insights for further model improvement.
+• Quantity mismatch: The number of predicted entities may dif-
+   fer from ground-truth, leading to either missed extractions or                      4 Experiments
+   spurious extractions.                                                               4.1 Experimental Settings
+• Order mismatch: Even if both lists contain the same entities,
+                                                                                       4.1.1 Datasets. As there is no public resume dataset for evalua-
+   the model may extract them in an order that differs from the
+                                                                                       tion, we construct two distinct datasets to evaluate our model’s
+   ground-truth, causing a naive index-based comparison to fail.
+                                                                                       performance.
+• Partial match: An extracted entity could be only a partial match
+   as some fields may incorrectly extracted or even missing. For in-                   • SynthResume. SynthResume is a synthetic corpus of 2,994 re-
+   stance, a predicted Work Experience entity might have the correct                     sumes with different layouts, which is constructed through a
+   company name and position fields, but a different data format or                      semi-automated, LLM-based generation pipeline (Figure 8). This
+   incomplete description text.                                                          process involves curating a diverse set of resume templates and
+To overcome the above challenges, we propose a robust, two-step                          using an LLM to populate them with new, randomized yet plau-
+automated evaluation framework that intelligently aligns entities,                       sible content. Each sample undergoes layout parsing and pre-
+performs a fine-grained field-level comparison, and aggregates the                       labeling via Qwen-max, followed by manual correction to ensure
+results into clear, quantitative metrics.                                                annotation quality. Details of dataset construction is provided in
+                                                                                         Appendiex C.
+Entity Alignment via the Hungarian Algorithm. For any pair                             • RealResume. RealResume is a real-world private dataset of
+of lists to be compared, for instance, a ground-truth list of 𝑀 work                     13,100 real-world resumes collected from Alibaba’s HR system.
+experiences 𝐺 = {𝑔1, . . . , 𝑔𝑀 } and a predicted list of 𝑁 experiences                  This dataset is inherently more complex, featuring documents
+𝑃 = {𝑝 1, . . . , 𝑝 𝑁 }, we construct an 𝑀 × 𝑁 similarity matrix 𝑆. Each                 with challenging characteristics such as custom fonts, intricate
+element 𝑆𝑖 𝑗 represents the similarity between 𝑔𝑖 and 𝑝 𝑗 , which is                     layouts, and mixed Chinese-English content. The annotation
+computed as the average normalized string similarity of their key                        process for this dataset followed the same methodology as for
+fields, such as company name and position. We then apply the                             SynthResume.
+Hungarian algorithm [12] to 𝑆 to find one-to-one assignment that
+maximizes the total similarity of all matched pairs {(𝑝𝑖 , 𝑞 𝑗 )}. This                4.1.2 Methods for Comparison. To comprehensively evaluate our
+naturally resolves the aforementioned challenges: it is impervious                     proposed framework, we compare it against a wide range of baseline
+to order mismatch and can find the optimal partial assignment even                     systems, as well as benchmark different LLMs in our pipeline. We
+when 𝑀 ≠ 𝑁 .                                                                           categorize the compared methods into four groups:
+Multi-Strategy Fields Matching. Once entity pairs are aligned,                         • Non-LLM Baselines. This includes a commercial resume pars-
+we proceed to a fine-grained comparison of their constituent fields                      ing system widely used in industry Bello [5], and a deep learning-
+for each aligned entity pair. Recognizing that a single “exact match"                    based information extraction pipeline built on the PaddlePaddle
+rule is inadequate for diverse data types, we designed a multi-                          framework PaddleNLP [17].
+strategy comparison function that dynamically selects the most                         • Naïve LLM Baseline. This approach directly applies a large
+appropriate validation rule based on the field’s semantic nature.                        language model (Claude-4 [4]) to OCR-extracted resume text,
+• Period Fields (e.g., dates): Normalized into (year, month) format                      without any layout-aware preprocessing or task decomposition.
+   to support flexible matching across date representations.                           • Our Pipeline (Zero-Shot LLM). We evaluate our full layout-
+• Named Entities (e.g., organizations, schools, job titles): Compared                    aware pipeline paired with various off-the-shelf LLMs, including
+   using partial substring matching to tolerate abbreviations or                         Claude-4 [4], Gemini-2.5flash [9], GPT-4o [15], Deepseek-v3 [11],
+   suffix differences.                                                                   Qwen-max [1], and Qwen3 series models [3], to examine how
+• Long Descriptions (e.g., project or job descriptions): Matched via                     different models perform in a zero-shot setting within our archi-
+   edit-distance-based similarity (e.g., edit distance > 0.9) to allow                   tecture.
+   for minor paraphrasing.                                                             • Our Pipeline (Fine-Tuned LLM). This variant uses our pipeline
+• Other Fields (e.g., names, email addresses): Evaluated using nor-                      with a supervised fine-tuned model, Qwen3-0.6B-SFT, trained
+   malized exact match after lowercasing and punctuation removal.                        on our SFT dataset. It represents our final, production-oriented
+An extracted field is considered as correct only if it is both success-                  system, designed to balance top-tier accuracy with the efficiency
+fully aligned with a ground-truth entity by the Hungarian algorithm                      required for large-scale deployment.
+and subsequently passes the multi-strategy field matching criteria.                       Details about these models are provided in Appendix D.
+Conference’17, July 2017, Washington, DC, USA     Fanwei Zhu, Jinke Yu, Zulong Chen, Ying Zhou, Junhao Ji, Zhibo Yang, Yuxue Zhang, Haoyuan Hu, and Zhenghao Liu
+
+
+                                                              Table 1: Statistics of Datasets.
+
+            Dataset                  Source           Size      Fields     Language                    Layout                Data Split (Train/Test)
+         SynthResume       Semi-Automated Synthetic   2,994       15         Chinese       Linear & Non-Linear Templates            2,500 / 494
+          RealResume               Real-World         13,100      19     Mixed (Eng/Chn)    More Complex, Custom Fonts              13,000 / 100
+
+
+4.1.3 Metrics. We evaluate our system using standard information                  4.3      Performance Comparison
+extraction metrics: Precision, Recall, and F1-score, following prior              We evaluate and compare the performance of various resume in-
+work [8]. Evaluation is conducted at the field level, where an ex-                formation extraction methods across both the SynthResume and
+tracted field is considered a correct match only if it satisfies both             RealResume datasets. The overall performance averaged across all
+entity alignment and field-matching criteria. Additionally, we intro-             resume fields, along with average processing time per resume, are
+duce a novel alignment Accuracy metric that measures the fraction                 presented in Table 2. We also report fine-grained accuracy compar-
+of correctly extracted fields among all aligned fields. This metric               isons across different field groups in Table 3. Specifically, the Period
+helps us distinguish errors caused by the alignment algorithm from                group includes four date-related fields: employment start/end and
+those caused by our field-matching rules.                                         education start/end. The Named Entity group includes six entity
+   Formal definitions of the metrics are provided in Appendix E.                  fields: company name, job title, school, major, degree, and depart-
+4.1.4 Implementation Details. We fine-tune the Qwen-0.6B model                    ment. The Long Text group comprises two descriptive fields: job
+using a full-parameter supervised fine-tuning approach, updating                  description and education description. From the general and fine-
+all trainable parameters to maximize task-specific performance. For               grained comparison, we observe the following key findings.
+optimization, we employ the AdamW optimizer [14]. The training                    First, our layout-aware pipeline is critical for achieving state-
+process is stabilized by a low initial learning rate of 5e-6, which               of-the-art performance. As shown in Table 2, our pipeline con-
+helps prevent catastrophic forgetting. The learning rate is managed               sistently outperforms all baselines. On the SynthResume dataset,
+by a cosine annealing scheduler [13] to facilitate smooth conver-                 the naïve LLM baseline (Claude-4) achieves an F1-score of 0.927,
+gence in the later stages of training. To accommodate GPU memory                  whereas integrating Claude-4 into our layout-aware pipeline boosts
+constraints, we set the per-device batch size to 2. We apply gradient             it to 0.946. The improvement is even more pronounced on the Re-
+accumulation over 2 steps, resulting in an effective batch size of                alResume dataset, which includes more complex, mixed-language
+4. This configuration provides a robust balance between training                  resumes- raising the F1-score from 0.919 to 0.959, a substantial
+stability and computational efficiency, allowing us to effectively                40-point gain. This significant improvement that validates the ef-
+train the model within our hardware limitations.                                  fectiveness of our framework, particularly in handling real-world
+                                                                                  resume complexity. Moreover, our pipeline outperforms traditional
+4.2     Impact of Hyper-parameters                                                non-LLM methods by a wide margin. Compared to Bello, a state-of-
+We analyze the effects of two key decoding parameters: repetition                 the-art industrial system, our fine-tuned Qwen3-0.6B-SFT model
+penalty and temperature on extraction performance. We report the                  improves F1-score by over 14 points (0.817 → 0.964), while also
+results on the SynthResume dataset in in Figure 2, while similar                  reducing inference latency (1.62s → 1.54s), making it well-suited
+trends observed on RealResume.                                                    for real-world deployment.
+   The repetition penalty discourages the model from generating
+                                                                                  Second, our fine-tuned small model offers the optimal trade-
+repetitive content by penalizing previously generated tokens. We
+                                                                                  off between accuracy and efficiency. While top-tier models such
+vary it while keeping temperature at 0 and find that a small penalty
+                                                                                  as Claude-4 and Gemini-2.5 deliver strong performance, their infer-
+of 1.01 yields the best F1 score. The temperature controls the ran-
+                                                                                  ence latency (4–13 seconds per resume) limits scalability in high-
+domness of token sampling. For this experiment, the repetition
+                                                                                  throughput environments. Our fine-tuned Qwen-0.6B-SFT model
+penalty is fixed at its optimal value (1.01). We find that a mod-
+                                                                                  provides the optimal balance of performance and efficiency for a pro-
+erate temperature of 0.5 provides the most stable and accurate
+                                                                                  duction environment. As shown in Table 2, supervised fine-tuning
+performance. These optimal settings are adopted for all subsequent
+                                                                                  boosts the base Qwen3-0.6B model’s F1-score on RealResume from
+experiments.
+                                                                                  0.641 to 0.964- surpassing even Claude-4 (0.959) while reducing la-
+                                                                                  tency to just 1.54 seconds, achieving a 3–4× speedup. These results
+                                                                                  validate the effectiveness of fine-tuning compact models to meet
+                                                                                  both high accuracy and low latency demands in production-scale
+                                                                                  resume processing.
+                                                                                  Third, the gains of our framework are most evident in com-
+                                                                                  plex Long Text fields. Long Text fields are most challenging as
+                                                                                  they require coherent extraction of multi-sentence descriptions. As
+                                                                                  shown in Table 3, on RealResume, the naïve LLM baseline (Claude-
+                                                                                  4) achieves only an F1-score of 0.548 in this group, but with our full
+             Figure 2: Impact of Hyper-parameters.                                pipeline, the score rises sharply to 0.854. A similar boost is seen
+Layout-Aware Parsing Meets Efficient LLMs: A Unified, Scalable Framework for Resume Information Extraction and Evaluation Conference’17, July 2017, Washington, DC, USA
+
+
+Table 2: Comparison of Overall Model Performance on the SynthResume and RealResume Datasets. Results are averaged across
+all resume fields to provide a holistic evaluation of each method. Best scores are in bold, second-best are underlined.
+
+                                                                  SynthResume Dataset                                               RealResume Dataset
+   Category                 Model                 Acc. ↑       Prec. ↑    Recall ↑        F1 ↑    Time (s) ↓           Acc. ↑   Prec. ↑        Recall ↑      F1 ↑     Time (s) ↓
+                            Bello                  0.815         0.787           0.741   0.762             1.43         0.835     0.836             0.746   0.817                1.62
+   Non-LLM Baselines
+                            PaddleNLP              0.576         0.669           0.474   0.523             22.0         0.515     0.584             0.422   0.492                20.9
+   Naïve LLM Baseline       Claude-4               0.926         0.923           0.933   0.927           20.54          0.896     0.896             0.901   0.919               22.71
+                            Claude-4               0.949        0.950            0.943   0.946            4.98          0.948     0.937             0.952   0.959                4.62
+                            Gemini2.5-flash        0.949        0.958            0.945   0.951           11.23          0.947     0.933             0.955   0.954               13.67
+                            GPT-4o                 0.952        0.958            0.948   0.952            5.50          0.944     0.936             0.950   0.954                6.26
+     Our Pipeline           Deepseek-v3            0.951        0.959            0.941   0.950            8.66          0.939     0.935             0.936   0.944               10.58
+   (Zero-Shot LLM)          Qwen-max               0.950        0.945            0.947   0.946            9.40          0.935     0.927             0.934   0.937                19.2
+                            Qwen3-14B              0.911        0.906            0.911   0.908            6.30          0.914     0.898             0.911   0.912                8.55
+                            Qwen3-4B               0.885        0.876            0.895   0.885            5.24          0.861     0.833             0.887   0.869                6.85
+                            Qwen3-0.6B             0.618        0.671            0.663   0.645            1.22          0.589     0.632             0.622   0.641                1.54
+       Our Pipeline
+                            Qwen3-0.6B-SFT         0.931         0.918           0.917   0.917            1.22         0.961     0.938             0.964    0.964               1.54
+   (Fine-Tuned Model)
+
+
+with model fine-tuning: Qwen3-0.6B’s F1-score for Long Text jumps                          leads to a clear drop, validating the effectiveness of our integrated
+from 0.136 to 0.846 after SFT. Accurately extracting long text (e.g.,                      design. Finer-grained analysis further shows that Long Text fields
+job descriptions and project summaries) is essential for downstream                        are the most sensitive. Removing Text Fusion or Layout Generator
+tasks such as candidate-job matching, making this improvement                              causes over a 10-point drop in accuracy, due to OCR errors and
+especially impactful in real-world hiring applications.                                    disrupted reading order in multi-line content. Omitting the Post
+   Interestingly, naïve LLM baseline achieves the highest F1-score                         Processor also leads to a 7.7-point decline, highlighting the diffi-
+on Period fields. This suggests that LLMs may possess strong in-                           culty LLMs face in generating long, verbatim text accurately. Our
+trinsic capabilities for handling short, visually distinct, and highly                     post-processing module provides crucial robustness and traceability
+regular patterns such as dates. In such cases, our layout regenerator                      for such complex fields. In contrast, Named Entity and Period fields
+may introduce minor segmentation noise that slightly degrades per-                         are more robust, but still benefit from Text Fusion, confirming that
+formance. This observation motivates future work on field-specific                         dual-modal PDF text extraction is consistently superior to OCR.
+extraction strategies to further optimize performance.
+                                                                                           4.5      Online Deployment
+4.4     Ablation Study
+                                                                                           With the success in offline experiments, our pipeline has been
+To understand the impact of each major component in our pipeline,                          deployed to support Alibaba’s Intelligent HR system (CaiMi). The
+we conduct an ablation study with SynthResume Dataset by remov-                            deployment involves both offline training and online serving, as
+ing three core modules individually: (1) w/o Text Fusion: removing                         shown in Figure 3.
+PDF’s metadata-based text content and relying solely on OCR for
+text extraction; (2) w/o Layout Generator: Disabling the hierarchical
+layout reordering, a naive top-to-bottom, left-to-right sort is ap-                                  Data & Training                                         Online Service
+plied directly to the text boxes; (3) w/o Post-Processor: Skipping the
+post-processing step in the LLM-based extractor, the model directly                               MaxCompute Platform                                             TPP
+generate the full long description.                                                                 Templates Generation                                    Service Configure
+                                                                                                                                 CaiMi HR System
+
+      Table 4: Ablation study on key system components.                                                 Data Filling                                         Request Parsing
+                                                                                                                                               Request
+
+                                                                                                     Resume Generation                                      Resume Analyzer
+                                                                                                                                           Return
+                                              Finer-Grained Accuracy ↑
+ Variants               Overall Acc. ↑   Period   Named Entity       Long Text
+ w/o Text Fusion             0.907        0.892        0.945             0.743                   Nebula Training Platform                                   Whale Platform
+ w/o Layout Generator        0.916        0.892        0.950             0.758
+                                                                                                     Training Configure                                     LLM API Service
+ w/o Post Processor          0.921        0.897        0.952             0.781
+                                                                                                                                      Upload
+ Full system                 0.932        0.897        0.952             0.858                       LLM Fine-Tuning                                        LLM Deployment
+
+
+   As shown in Table 4, each component of our framework con-
+tributes meaningfully to overall performance. The full system achieves
+the highest overall accuracy (0.932), and removing any component                                 Figure 3: System Deployment and Serving Framework.
+Conference’17, July 2017, Washington, DC, USA      Fanwei Zhu, Jinke Yu, Zulong Chen, Ying Zhou, Junhao Ji, Zhibo Yang, Yuxue Zhang, Haoyuan Hu, and Zhenghao Liu
+
+
+Table 3: Fine-grained Accuracy and F1 Scores on the SynthResume and RealResume datasets, grouped by field types: Period,
+Named Entity, and Long Text. Missing values indicate that the PaddleNLP baseline does not support extraction of Long Text
+fields. Full results including Precision and Recall are provided in Appendix F.
+
+                                                SynthResume Dataset                                               RealResume Dataset
+                                    Period         Named Entity            Long Text                Period             Named Entity              Long Text
+    Model
+                               Acc. ↑      F1 ↑    Acc. ↑     F1 ↑      Acc. ↑         F1 ↑    Acc. ↑       F1 ↑       Acc. ↑       F1 ↑       Acc. ↑       F1 ↑
+    Non-LLM Baselines
+      Bello                     0.852      0.885   0.841      0.749      0.469      0.259       0.921       0.879      0.885       0.769        0.540      0.500
+      PaddleNLP                 0.433      0.511   0.818      0.699        –          –         0.387       0.451      0.722       0.622          –          –
+    Naïve LLM Baseline
+      Claude-4                  0.977     0.980    0.939      0.951      0.731      0.684       0.979      0.986       0.937       0.959        0.582      0.548
+    Our Pipeline (Zero-Shot LLM)
+      Claude-4             0.960           0.973   0.963     0.956       0.825      0.801       0.963       0.972      0.964       0.949       0.869       0.854
+      Gemini2.5-flash      0.963           0.975   0.959     0.957       0.835      0.831       0.970       0.978      0.945       0.931       0.888       0.865
+      GPT-4o               0.960           0.974   0.966     0.961       0.840      0.829       0.963       0.972      0.950       0.941       0.880       0.870
+      Deepseek-v3          0.961           0.971   0.968     0.962       0.829      0.813       0.960       0.971      0.939       0.918       0.867       0.852
+      Qwen-max             0.942           0.945   0.979     0.970       0.824      0.811       0.971       0.978      0.936       0.915       0.827       0.820
+      Qwen3-14B            0.888           0.902   0.961     0.954       0.698      0.664       0.963       0.972      0.939       0.899       0.724       0.707
+      Qwen3-4B             0.893           0.889   0.955     0.953       0.513      0.527       0.901       0.930      0.921       0.886       0.579       0.567
+      Qwen3-0.6B           0.619           0.668   0.637     0.691       0.256      0.184       0.680       0.734      0.647       0.671       0.120       0.136
+    Our Pipeline (Fine-Tuned Model)
+      Qwen3-0.6B-SFT 0.897 0.907                   0.951      0.938      0.858      0.767       0.981       0.984      0.956       0.937        0.880      0.846
+
+
+   In the offline phase, we construct the training dataset on the                  5     Conclusion and Future Work
+MaxCompute Platform, where a diverse set of resume templates is                    In this paper, we present a layout-aware, efficiency-optimized auto-
+first generated. These templates are populated using LLM-based                     matic resume extraction and assessment pipeline that successfully
+content synthesis followed by manual correction, producing high-                   addresses the key challenges of layout heterogeneity, LLM latency,
+quality synthetic resumes. Combined with real resumes collected                    and evaluation difficulty in industrial-scale resume information ex-
+from Alibaba’s hiring applications, we construct a fine-tuning cor-                traction. We demonstrate that by combining a robust layout-aware
+pus of labeled examples. All resume texts and labels are stored on                 parsing pipeline with a lightweight fine-tuned LLM model, our ap-
+Alibaba Cloud’s Object Storage Service (OSS). Model fine-tuning                    proach delivers both high accuracy and low latency. The framework
+is conducted on Neubla, Alibaba’s internal distributed AI training                 significantly outperforms existing baselines and has been success-
+platform. We fine-tune the Qwen-0.6B model using full-parameter                    fully deployed in Alibaba’s intelligent HR system, serving real-time
+supervised learning on a compute node with 8× NVIDIA A800                          scenarios with high throughput and reliability. We also open-source
+GPUs. With Neubla’s optimized training infrastructure, the full                    the entire pipeline and contribute benchmark datasets to advance
+fine-tuning process completes within 30 minutes.                                   future research and practical application. Future work will explore
+   At online serving, the fine-tuned model is deployed on Whale                    dynamic, field-specific extraction strategies that selectively apply
+Platform, Alibaba’s LLM-serving infrastructure. Serving orchestra-                 different extraction models, such as applying simpler methods for
+tion is managed by TPP, Alibaba’s internal online inference engine.                regular fields while reserving our full pipeline for more complex,
+Upon a parsing request from the CaiMi HR system, TPP orches-                       context-dependent ones, to further optimize performance.
+trates the entire resume parsing workflow. This includes initial
+OCR and text fusion, layout regeneration, LLM API invocation via
+Whale, and finally, returning the extracted structured results back
+                                                                                   References
+                                                                                    [1] Alibaba DAMO Academy. 2024. Qwen: Alibaba’s Open Multilingual LLM Family.
+to the HR system. The entire pipeline demonstrates strong real-                         https://huggingface.co/Qwen.
+time performance, achieving a throughput of 240–300 resumes per                     [2] Irfan Ali, Nimra Mughal, Zahid Hussain Khand, Javed Ahmed, and Ghulam Mu-
+                                                                                        jtaba. 2022. Resume classification system using natural language processing and
+minute (i.e., 4–5 QPS), with an average response latency of 1.54                        machine learning techniques. Mehran University Research Journal Of Engineering
+seconds per resume. This meets the strict latency and throughput                        & Technology 41, 1 (2022), 65–79.
+requirements of large-scale enterprise hiring systems.                              [3] Alibaba DAMO Academy. 2024. Qwen3: Think Deeper, Act Faster. https://
+                                                                                        qwenlm.github.io/blog/qwen3/. Accessed: 2025-07-26.
+                                                                                    [4] Anthropic. 2024. Claude 4 Model Overview. https://www.anthropic.com/news/
+                                                                                        claude-4. Accessed: 2025-07-26.
+                                                                                    [5] Bello AI. 2024. Bello Intelligent Resume Parser. https://www.belloai.com/parser?
+                                                                                        lan=en. Accessed: 2025-07-26.
+Layout-Aware Parsing Meets Efficient LLMs: A Unified, Scalable Framework for Resume Information Extraction and Evaluation Conference’17, July 2017, Washington, DC, USA
+
+
+ [6] Jiaze Chen, Liangcai Gao, and Zhi Tang. 2016. Information extraction from            dataset in an instruction-based format. The SFT dataset consists of
+     resume documents in pdf format. Electronic Imaging 28 (2016), 1–8.                   two parts:
+ [7] Chirag Daryani, Gurneet Singh Chhabra, Harsh Patel, Indrajeet Kaur Chhabra,
+     and Ruchi Patel. 2020. An automated resume screening system using natural            • Synthetic Dataset: We generate 2,500 synthetic resumes using
+     language processing and similarity. ETHICS AND INFORMATION TECHNOLOGY                   a layout-diverse generation pipeline. For each resume, we create
+     [Internet]. VOLKSON PRESS (2020), 99–103.
+ [8] Y Gyana Deepa, Ankathi Sindhu, Alakuntla Shruthi, and Bitla Neha. 2025. Auto-           training instances for three extraction tasks (i.e., extracting ba-
+     mated Resume Parsing: A Review of Techniques, Challenges and Future Direc-              sic information, work experience, and education background),
+     tions. (2025).
+ [9] Google DeepMind. 2024. Gemini Flash. https://deepmind.google/technologies/
+                                                                                             yielding a total of 7,500 instruction-format samples.
+     gemini/#models. Accessed: 2025-07-26.                                                • Real-World Dataset: We collect 13,000 real resumes with com-
+[10] Yupan Huang, Tengchao Lv, Lei Cui, Yutong Lu, and Furu Wei. 2022. Layoutlmv3:           plex formats and mixed-language content. Each resume is anno-
+     Pre-training for document ai with unified text and image masking. In Proceedings
+     of the 30th ACM international conference on multimedia. 4083–4091.                      tated for four extraction tasks (i.e., extracting basic information,
+[11] DeepSeek Inc. 2024. DeepSeek LLM Technical Report. Technical Report (2024).             work experience, project experience, and education background),
+     https://huggingface.co/deepseek-ai.                                                     resulting in 52,000 SFT training examples.
+[12] Harold W Kuhn. 1955. The Hungarian method for the assignment problem. Naval
+     research logistics quarterly 2, 1-2 (1955), 83–97.                                   Each training example is represented as a triplet of (instruction,
+[13] Ilya Loshchilov and Frank Hutter. 2017. SGDR: Stochastic Gradient Descent with       input, output), where the instruction specifies the extraction task,
+     Warm Restarts. In International Conference on Learning Representations (ICLR).
+     https://arxiv.org/abs/1608.03983                                                     the input is a fully indexed resume text, and the output is the cor-
+[14] Ilya Loshchilov and Frank Hutter. 2019. Decoupled Weight Decay Regularization.       responding structured JSON-formatted label derived from human-
+     In International Conference on Learning Representations (ICLR). https://arxiv.org/
+     abs/1711.05101
+                                                                                          annotated ground truth. An example of instruction-based sample
+[15] OpenAI. 2024. GPT-4 Technical Report. arXiv:2303.08774 [cs.CL] https://arxiv.        for basic information extraction is illustrated in Figure 7. This SFT
+     org/abs/2303.08774                                                                   dataset enables the model to learn fine-grained extraction behavior
+[16] Sachin Pawar, Devavrat Thosar, Nitin Ramrakhiyani, Girish K Palshikar, Anindita
+     Sinha, and Rajiv Srivastava. 2021. Extraction of complex semantic relations from     under explicit instructions and to generalize across diverse layout
+     resumes. In ASEA workshop@ IJCAI.                                                    structures and resume styles.
+[17] Baidu NLP Team. 2021. PaddleNLP: An Easy-to-Use and High-Performance NLP
+     Library. https://github.com/PaddlePaddle/PaddleNLP.
+[18] Ao Wang, Hui Chen, Lihao Liu, Kai Chen, Zijia Lin, Jungong Han, et al. 2024.         C      Construction of SynthResume Dataset
+     Yolov10: Real-time end-to-end object detection. Advances in Neural Information
+     Processing Systems 37 (2024), 107984–108011.
+                                                                                          To facilitate training and evaluation of our models, we construct a
+[19] Dongsheng Wang, Natraj Raman, Mathieu Sibue, Zhiqiang Ma, Petr Babkin,               large-scale synthetic resume dataset, SynthResume, consisting of
+     Simerjot Kaur, Yulong Pei, Armineh Nourbakhsh, and Xiaomo Liu. 2023. Do-             2,994 richly structured samples. This dataset is generated using a
+     cLLM: A layout-aware generative language model for multimodal document
+     understanding. arXiv preprint arXiv:2401.00908 (2023).                               semi-automated pipeline as shown in Figure 8, designed to simulate
+[20] Yiheng Xu, Minghao Li, Lei Cui, Shaohan Huang, Furu Wei, and Ming Zhou. 2020.        realistic resumes with diverse layout and content variations.
+     Layoutlm: Pre-training of text and layout for document image understanding.
+     In Proceedings of the 26th ACM SIGKDD international conference on knowledge
+                                                                                                 Synthetic Resume Pipeline
+     discovery & data mining. 1192–1200.
+[21] Yang Xu, Yiheng Xu, Tengchao Lv, Lei Cui, Furu Wei, Guoxin Wang, Yijuan
+     Lu, Dinei Florencio, Cha Zhang, Wanxiang Che, et al. 2020. Layoutlmv2: Multi-                                                                       ❶
+
+                                                                                                                                                                ❸
+     modal pre-training for visually-rich document understanding. arXiv preprint               Manual Selection                                          ❷
+     arXiv:2012.14740 (2020).                                                                                                                                            Manual Inspection
+
+[22] Kun Yu, Gang Guan, and Ming Zhou. 2005. Resume information extraction                                                                     CV      Layout Split
+                                                                                                                                                                                                 CV
+     with cascaded hybrid model. In Proceedings of the 43rd annual meeting of the
+     Association for Computational Linguistics (ACL’05). 499–506.
+[23] Jinyu Zhang, Zhiyuan You, Jize Wang, and Xinyi Le. 2025. Sail: Sample-centric               Non-Linear
+                                                                                                 Templates
+                                                                                                                   Linear
+                                                                                                                  Templates
+                                                                                                                                        Text   Text
+                                                                                                                                                                        Imitatively Generation    Synthetic Resume
+                                                                                                                              Raw Resume Template     Text Extraction
+     in-context learning for document information extraction. In Proceedings of the
+     AAAI Conference on Artificial Intelligence, Vol. 39. 25868–25876.                          1. Template Collection                2. Layout Analysis                              3. Text Injection
+
+[24] Shicheng Zu and Xiulai Wang. 2019. Resume information extraction with a novel
+     text block segmentation algorithm. Int J Nat Lang Comput 8, 2019 (2019), 29–48.
+                                                                                          Figure 8: Pipeline of Synthetic Resume Dataset Construction
+
+Appendix                                                                                      The construction process includes the following key stages:
+A Task-specific Prompts                                                                   Step 1: Template Collection. We first manually curate a collection of
+In the LLM-based Extractor, we adopt a parallelized task decomposi-                       resume templates that reflect a wide variety of real-world styles,
+tion strategy, where each extraction task is handled independently                        including both linear templates ( single-column, top-down formats)
+using a specialized instruction prompt. This modular approach                             and non-linear templates (complex, multi-column layouts with side-
+improves both extraction accuracy and efficiency in production                            bars).
+settings. The task-specific prompts for extracting basic informa-
+                                                                                          Step 2: Layout Analysis and Text Extraction. Each resume template
+tion, education background, and work experience are illustrated in
+                                                                                          is processed through a layout analysis module to identify its major
+Figures 4, 5, and 6, respectively.
+                                                                                          visual blocks (e.g., header, main content column, sidebar) and extract
+                                                                                          the text within each block. This process resulted in a clean, ordered
+B     Construction of Supervised Fine-Tuning                                              text representation of the original resume’s content, which served
+      Dataset                                                                             as the backbone for synthesizing new resumes.
+To adapt the Qwen-6B language model for resume information                                Step 3: Content Generation and Text Injection. Each template’s ex-
+extraction, we construct a high-quality supervised fine-tuning (SFT)                      tracted content is used as input context to a large language model,
+Conference’17, July 2017, Washington, DC, USA     Fanwei Zhu, Jinke Yu, Zulong Chen, Ying Zhou, Junhao Ji, Zhibo Yang, Yuxue Zhang, Haoyuan Hu, and Zhenghao Liu
+
+
+
+          Prompt for Basic Information Extraction
+
+          Extract the following information into a JSON object. If any field does not exist, output an empty string "".
+          {
+            "basicInfo": {
+               "name": "",                 // Full name, e.g., "Zhang San"
+               "personalEmail": "",        // Email address, e.g., "610730297@qq.com"
+               "phoneNumber": "",          // Phone number, e.g., "13915732235".
+                                 // Preserve original format, including country/area code if present (e.g., "+1 (201) 706 1136")
+               "age": "",                  // Current age (numeric only)
+               "born": "",                 // Birth year and month if available, e.g., "1996-11"
+               "gender": "",               // "Male" or "Female". Leave blank if not specified.
+               "desiredLocation": ["city name", ...],
+                                           // Explicitly mentioned preferred job location(s), e.g., ["Beijing", "Shanghai"].
+                                           // Only extract if clearly stated. If none, return [].
+              "jobIntention": "",       // Job intention or target position, e.g., "Algorithm Engineer". Leave blank if unclear.
+               "currentLocation": "", // Current city of residence. Do NOT infer from work experience or place of origin.
+               "placeOfOrigin": ""         // Place of origin or hometown. Should not be confused with current location.
+            }
+          }
+
+
+
+                                      Figure 4: Prompt for Extracting Basic Information in JSON Format.
+
+
+          Prompt for Education Background Extraction
+
+          Extract the following education experiences into a JSON array. If any field does not exist, output an empty string "". If no education
+          experience is mentioned, return an empty array [].
+          {
+            "education": [
+              {
+                 "school": "",           // Full name of the educational institution, e.g., "Tsinghua University"
+                 "major": "",            // Major or field of study, e.g., "Computer Science"
+                 "degree": "",           // Degree earned, e.g., "Bachelor", "Master", "PhD"
+                 "startDate": "",        // Start date in "YYYY-MM" format if available, e.g., "2018-09"
+                 "endDate": "",          // End date in "YYYY-MM" format. If still studying, use "present"
+                 "location": ""          // City or region of the school, e.g., "Beijing"
+              }
+            ]
+          }
+
+
+
+                                   Figure 5: Prompt for Extracting Education Background in JSON Format.
+
+
+with a specific prompt designed to generate new content while                     • Automated Pre-labeling: Each of the 2,994 synthetic resumes is
+preserving the original field structure: “Given the above resume as                 processed by our full extraction pipeline, using a powerful LLM
+a template, generate a new resume by randomly replacing the field                   model Qwen-Max to generate an initial set of indexed text and
+values while preserving the structure and semantics.” The LLM-                      pre-labeled JSON annotations.
+generated text undergoes a manual inspection to ensure quality                    • Manual Correction: To ensure label quality, these pre-labels are
+and coherence. Once verified, this new text is injected back into the               then subjected to a rigorous manual correction phase by human
+original visual template. The final output of this stage is a complete,             annotators, correcting any errors made by the initial automated
+fully-formatted synthetic resume PDF that retains the layout of the                 pass.
+source template but contains entirely new, synthetic content.
+Finally, to create high-quality labels for these resumes, we employ              The fully annotated dataset are sorted by the length of the resume
+a two-pass annotations:                                                          text. The longest 2,500 resumes were allocated to the training set,
+                                                                                 with the remaining 494 forming the test set. This entire process
+                                                                                 yielded a high-quality, and structurally diverse dataset ideal for
+Layout-Aware Parsing Meets Efficient LLMs: A Unified, Scalable Framework for Resume Information Extraction and Evaluation Conference’17, July 2017, Washington, DC, USA
+
+
+
+           Prompt for Work Experience Extraction
+
+           Extract the following work experiences into a JSON array. If any field does not exist, output an empty string "". If no work experience is
+           mentioned, return an empty array [].
+           {
+             "workExperience": [
+                {
+                  "company": "",             // Company name, e.g., "Alibaba Group"
+                  "position": "",            // Job title or role, e.g., "Backend Engineer"
+                  "startDate": "",           // Start date in "YYYY-MM" format, e.g., "2020-07"
+                  "endDate": "",             // End date in "YYYY-MM" format; use "present" if currently employed
+                  "location": "",            // City or region of the job location, e.g., "Hangzhou"
+                  "description": ""          // Description of responsibilities and achievements; preserve original wording
+                }
+             ]
+           }
+
+
+
+                                       Figure 6: Prompt for Extracting Work Experience in JSON Format.
+
+
+training and evaluating layout-aware information extraction mod-                       • Qwen3 Series [3]. Qwen3 series includes models of various sizes
+els.                                                                                     designed for efficiency and controllability. We compare Qwen3-
+                                                                                         14B, Qwen3-4B, and Qwen3-0.6B to evaluate the performance of
+                                                                                         our pipeline with different complexity of LLM models.
+
+D     Details of Baselines                                                             E     Details of Metrics
+To comprehensively evaluate our proposed framework, we compare                         In our experiments, we adapt three standard evaluation metrics
+it against a wide range of baseline systems, as well as benchmark                      Precision, Recall and F1-score [8] to resume entity extraction task,
+different LLMs in our pipeline.                                                        and introduce a novel metric Accuracy to specifically evaluate our
+                                                                                       multi-strategy field matching logic. Let 𝐸𝑔𝑡 be the set of ground-
+                                                                                       truth entity fields, 𝐸𝑝𝑟𝑒𝑑 be the set of fields predicted by our model,
+• Bello [5]. A widely deployed, commercial resume analysis ser-
+                                                                                       𝐸𝑎𝑙𝑖𝑔𝑛 be the set of aligned fields via Hungarian algorithm, and
+  vice in HR automation. It processes resumes across varying for-
+                                                                                       𝐸𝑐𝑜𝑟𝑟𝑒𝑐𝑡 be the set of correct matches through multi-strategy field
+  mats and layouts, applies bilingual parsing, knowledge graph
+                                                                                       matching. An entity field 𝑒 ∈ 𝐸𝑝𝑟𝑒𝑑 is considered correct and in-
+  enhanced field extraction, and document structure understanding
+                                                                                       cluded in 𝐸𝑐𝑜𝑟𝑟𝑒𝑐𝑡 if and only if it is first successfully aligned with
+  at scale. We treat Bello’s Intelligent Parser as a strong industrial
+                                                                                       a ground-truth entity via the Hungarian algorithm (i.e., in 𝐸𝑎𝑙𝑖𝑔𝑛 )
+  baseline in our work.
+                                                                                       and subsequently passes our multi-strategy field matching criteria.
+• PaddleNLP [17]. An open-source NLP library developed by
+                                                                                          Based on these definitions, we compute the following metrics:
+  Baidu based on the PaddlePaddle deep learning framework. It
+  provides pre-trained models and end-to-end pipelines for a wide                      • Precision measures the proportion of correctly extracted entity
+  range of NLP tasks. In our experiments, we adopt its IE workflow                       fields among all fields predicted by the model.
+  for resume field extraction.                                                                                                   |𝐸𝑐𝑜𝑟𝑟𝑒𝑐𝑡 |
+• Claude-4 [4]. The latest large language model from Anthropic,                                                   Precision =                                       (1)
+                                                                                                                                  |𝐸𝑝𝑟𝑒𝑑 |
+  designed for high-performance reasoning and long-context un-
+  derstanding.                                                                         • Recall quantifies the proportion of ground-truth entity fields
+• Gemini-2.5flash [9]. A lightweight version of Google’s Gemini                          that are correctly extracted by the model.
+  2.5 model, optimized for fast inference and reduced latency, while
+                                                                                                                               |𝐸𝑐𝑜𝑟𝑟𝑒𝑐𝑡 |
+  maintaining reasonable performance for common LLM tasks.                                                          Recall =                                        (2)
+                                                                                                                                 |𝐸𝑔𝑡 |
+• GPT-4o [15]. OpenAI’s flagship multimodal model released in
+  2024, capable of handling text, audio, and image inputs natively.                    • F1-Score is the harmonic mean of Precision and Recall, providing
+• Deepseek-v3 [11]. An open-source, multilingual LLM devel-                              a single, balanced measure of overall performance.
+  oped by DeepSeek that achieves competitive performance across
+                                                                                                                             Precision × Recall
+  various reasoning and language tasks.                                                                   F1-Score = 2 ×                                            (3)
+• Qwen-max [1]. A state-of-the-art, multilingual large language                                                              Precision + Recall
+  model with over 100 billion parameters, released as part of the                      • Accuracy measures the fraction of correctly extracted entity
+  Qwen model series by Alibaba. It is designed for general-purpose                       fields among all aligned fields. This metric helps us distinguish
+  reasoning and excels in multi-step, instruction-following tasks.                       errors caused by the alignment algorithm from those caused by
+Conference’17, July 2017, Washington, DC, USA          Fanwei Zhu, Jinke Yu, Zulong Chen, Ying Zhou, Junhao Ji, Zhibo Yang, Yuxue Zhang, Haoyuan Hu, and Zhenghao Liu
+
+
+
+          Example Instruction-Based SFT Sample for Basic Information Extraction
+
+          Instruction: You are a professional resume analysis assistant. Your task is to convert the given resume text into the JSON format specified
+          below. (If both Chinese and English resumes appear, only extract from the Chinese one.)
+          Extract the following information into a JSON object. If any field does not exist, output an empty string "".
+          {
+            "basicInfo": {
+               "name": "",                 # Name, e.g.: Zhang San
+               "personalEmail": "",        # Email, e.g.: 610730297@qq.com
+               "phoneNumber": "",          # Phone/Mobile number, preserve original format, e.g., "+1 (201) 706 1136"
+               "age": "",                  # Current age
+               "born": "",                 # Birth year (and month if available), e.g.: 1996-11
+               "gender": "",               # Male/Female. Leave empty if not present.
+               "desiredLocation": ["city name", ...],
+                                           # Expected job location(s), e.g., ["Beijing", "Shanghai"]
+                                           # Must be explicitly mentioned. If not, set to [].
+               "currentLocation": "", # Current city of residence. Must be explicitly mentioned.
+               "placeOfOrigin": ""         # Place of origin. Do not confuse with current location.
+            }
+          }
+          /no_think
+          Input (Indexed Resume Text):
+          [0]: Gu Dabai [1]: Phone: 13987898888 [2]: Email: 123245677@123.com [3]: Job Objective: New Media Operations [4]: Education [5]:
+          2012.09—2016.06 Hebei University of Science and Technology, School of Business, Major: Information Management and Information
+          Systems, Bachelor’s degree [6]: Core Courses: Principles of Management, Macroeconomics, Data Structures, Database Systems, Intro
+          to Software Engineering, CAD [7]: Internet Business Intelligence [8]: Work Experience [9]: 2016.07—Present Rainbow Network Co.,
+          New Media Operations Director [10]: Responsible for managing multiple social media accounts (Weibo, WeChat, Toutiao) [11]: Led
+          online/offline brand campaigns and media exposure strategies [12]: Organized celebrity livestreams, reaching 2+ billion views; [13]:
+          Gained 500K new followers annually per account [14]: 2013.09—2015.06 Haichao Consulting Co., Senior Consultant [15]: Assisted in
+          public relations and brand image development [16]: Participated in project management and business analysis; [17]: Built client profiles
+          and data processing tools [18]: Skills & Certifications [19]: TEM-8 (Advanced English), experience with Facebook, LinkedIn [20]: National
+          Level 5 JAVA Certificate [21]: Self-Evaluation [22]: Creative, passionate, and curious thinker [23]: Keen on digital and online marketing
+          trends [24]: Highly organized and responsible [25]: Excellent in teamwork and independent execution
+          Output:
+          {
+            "basicInfo": {
+              "name": "Gu Dabai",
+              "phoneNumber": "13987898888",
+              "personalEmail": "123245677@123.com",
+              "age": "",
+              "born": "",
+              "gender": "",
+              "desiredLocation": [],
+              "currentLocation": "",
+              "placeOfOrigin": ""
+            }
+          }
+
+
+
+                         Figure 7: An Instruction-based SFT Sample for Extracting Basic Personal Information.
+
+
+  our field-matching rules.                                                            F    Finer-Grained Comparison of Different
+                                                                                            Models
+                                                                                      In addition to the overall performance averaged across all resume
+                                                                                      fields, we also conduct finer-grained accuracy comparisons across
+                                                                                      different field groups in SynthResume and RealResume datasets.
+                                         |𝐸𝑐𝑜𝑟𝑟𝑒𝑐𝑡 |                                  The complete results are illustrated in Table 5 and Table 6 respec-
+                          Accuracy =                                        (4)       tively.
+                                          |𝐸𝑎𝑙𝑖𝑔𝑛 |
+Layout-Aware Parsing Meets Efficient LLMs: A Unified, Scalable Framework for Resume Information Extraction and Evaluation Conference’17, July 2017, Washington, DC, USA
+
+
+                     Table 5: Fine-grained Performance Comparison of Different model on SynthResume Dataset.
+
+                                                  Period                              Named Entity                                Long Text
+          Model                     Acc.     Prec.      Recall        F1      Acc.     Prec.     Recall        F1      Acc.     Prec.     Recall         F1
+          Non-LLM Baselines
+            Bello           0.852             0.922       0.852    0.885     0.841     0.781       0.720    0.749     0.469     0.246       0.273    0.259
+            PaddleNLP       0.433             0.723       0.407    0.511     0.818     0.727       0.679    0.699     0.272         –           –        –
+          OCR + LLM
+            Claude-4                0.977     0.984       0.975    0.980     0.939     0.955       0.951    0.951     0.731     0.634       0.741    0.684
+          Our Pipeline (LLM)
+            Claude-4                0.960     0.983       0.963    0.973     0.963     0.964       0.949    0.956     0.825     0.786       0.816    0.801
+            Gemini2.5-flash         0.963     0.983       0.967    0.975     0.959     0.972       0.944    0.957     0.835     0.823       0.842    0.831
+            GPT-4o                  0.960     0.987       0.961    0.974     0.966     0.968       0.955    0.961     0.840     0.819       0.840    0.829
+            Deepseek-v3             0.961     0.978       0.965    0.971     0.968     0.976       0.951    0.962     0.829     0.834       0.794    0.813
+            Qwen-max                0.942     0.948       0.943    0.945     0.979     0.969       0.970    0.970     0.824     0.798       0.826    0.811
+            Qwen3-14B               0.888     0.892       0.913    0.902     0.961     0.955       0.954    0.954     0.698     0.664       0.665    0.664
+            Qwen3-4B                0.893     0.872       0.907    0.889     0.955     0.949       0.956    0.953     0.513     0.503       0.554    0.527
+            Qwen3-0.6B              0.619     0.682       0.660    0.668     0.637     0.749       0.734    0.691     0.256     0.162       0.226    0.184
+          Our Pipeline (SFT)
+            Qwen3-0.6B-sft          0.897     0.908       0.907    0.907     0.951     0.941       0.936    0.938     0.858     0.760       0.777    0.767
+
+                      Table 6: Fine-grained Performance comparison of Different model on RealResume Dataset.
+
+                                                  Period                              Named Entity                                Long Text
+          Model                     Acc.     Prec.      Recall        F1      Acc.     Prec.     Recall        F1      Acc.     Prec.     Recall         F1
+          Non-LLM Baselines
+            Bello           0.921             0.968       0.813    0.879     0.885     0.801       0.740    0.769     0.540     0.553       0.459    0.500
+            PaddleNLP       0.387             0.587       0.381    0.451     0.722     0.653       0.597    0.622         –         –           –        –
+          OCR + LLM
+            Claude-4                0.979     0.987       0.984    0.986     0.937     0.958       0.960    0.959     0.582     0.512       0.598    0.548
+          Our Pipeline (LLM)
+            Claude-4                0.963     0.985       0.960    0.972     0.964     0.924       0.980    0.949     0.869     0.819       0.899    0.854
+            Gemini2.5-flash         0.970     0.984       0.973    0.978     0.945     0.898       0.974    0.931     0.888     0.851       0.880    0.865
+            GPT-4o                  0.963     0.982       0.962    0.972     0.950     0.914       0.973    0.941     0.880     0.848       0.899    0.870
+            Deepsek-v3              0.960     0.987       0.957    0.971     0.939     0.903       0.940    0.918     0.867     0.842       0.865    0.852
+            Qwen-max                0.971     0.989       0.968    0.978     0.936     0.895       0.941    0.915     0.827     0.810       0.832    0.820
+            Qwen3-14B               0.963     0.982       0.963    0.972     0.939     0.871       0.935    0.899     0.724     0.699       0.717    0.707
+            Qwen3-4B                0.901     0.902       0.963    0.930     0.921     0.849       0.936    0.886     0.579     0.533       0.612    0.567
+            Qwen3-0.6B              0.680     0.750       0.724    0.734     0.647     0.683       0.697    0.671     0.120     0.126       0.182    0.136
+          Our Pipeline (SFT)
+            Qwen3-0.6B-sft          0.956     0.976       0.951    0.963     0.953     0.909       0.962    0.932     0.866     0.807       0.874    0.838
+

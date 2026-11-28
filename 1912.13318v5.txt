@@ -1,0 +1,571 @@
+                                                                    LayoutLM: Pre-training of Text and Layout for
+                                                                          Document Image Understanding
+                                                                Yiheng Xu∗                                                   Minghao Li∗                                          Lei Cui
+                                                   charlesyihengxu@gmail.com                                      liminghao1630@buaa.edu.cn                                 lecu@microsoft.com
+                                                  Harbin Institute of Technology                                       Beihang University                                  Microsoft Research Asia
+
+                                                           Shaohan Huang                                                       Furu Wei                                         Ming Zhou
+                                                      shaohanh@microsoft.com                                          fuwei@microsoft.com                                mingzhou@microsoft.com
+                                                       Microsoft Research Asia                                       Microsoft Research Asia                              Microsoft Research Asia
+arXiv:1912.13318v5 [cs.CL] 16 Jun 2020
+
+
+
+
+                                         ABSTRACT                                                                                      1    INTRODUCTION
+                                         Pre-training techniques have been verified successfully in a vari-                            Document AI, or Document Intelligence1 , is a relatively new re-
+                                         ety of NLP tasks in recent years. Despite the widespread use of                               search topic that refers techniques for automatically reading, under-
+                                         pre-training models for NLP applications, they almost exclusively                             standing, and analyzing business documents. Business documents
+                                         focus on text-level manipulation, while neglecting layout and style                           are files that provide details related to a company’s internal and
+                                         information that is vital for document image understanding. In                                external transactions, which are shown in Figure 1. They may be
+                                         this paper, we propose the LayoutLM to jointly model interactions                             digital-born, occurring as electronic files, or they may be in scanned
+                                         between text and layout information across scanned document                                   form that comes from written or printed on paper. Some common
+                                         images, which is beneficial for a great number of real-world doc-                             examples of business documents include purchase orders, financial
+                                         ument image understanding tasks such as information extraction                                reports, business emails, sales agreements, vendor contracts, letters,
+                                         from scanned documents. Furthermore, we also leverage image                                   invoices, receipts, resumes, and many others. Business documents
+                                         features to incorporate words’ visual information into LayoutLM.                              are critical to a company’s efficiency and productivity. The exact
+                                         To the best of our knowledge, this is the first time that text and                            format of a business document may vary, but the information is
+                                         layout are jointly learned in a single framework for document-                                usually presented in natural language and can be organized in a
+                                         level pre-training. It achieves new state-of-the-art results in several                       variety of ways from plain text, multi-column layouts, and a wide
+                                         downstream tasks, including form understanding (from 70.72 to                                 variety of tables/forms/figures. Understanding business documents
+                                         79.27), receipt understanding (from 94.02 to 95.24) and document                              is a very challenging task due to the diversity of layouts and formats,
+                                         image classification (from 93.07 to 94.42). The code and pre-trained                          poor quality of scanned document images as well as the complexity
+                                         LayoutLM models are publicly available at https://aka.ms/layoutlm.                            of template structures.
+                                                                                                                                           Nowadays, many companies extract data from business docu-
+                                         CCS CONCEPTS                                                                                  ments through manual efforts that are time-consuming and expen-
+                                         • Information systems → Business intelligence; • Computing                                    sive, meanwhile requiring manual customization or configuration.
+                                         methodologies → Information extraction; Transfer learning;                                    Rules and workflows for each type of document often need to be
+                                         • Applied computing → Document analysis.                                                      hard-coded and updated with changes to the specific format or
+                                                                                                                                       when dealing with multiple formats. To address these problems,
+                                         KEYWORDS                                                                                      document AI models and algorithms are designed to automatically
+                                         LayoutLM; pre-trained models; document image understanding                                    classify, extract, and structuralize information from business doc-
+                                                                                                                                       uments, accelerating automated document processing workflows.
+                                         ACM Reference Format:                                                                         Contemporary approaches for document AI are usually built upon
+                                         Yiheng Xu, Minghao Li, Lei Cui, Shaohan Huang, Furu Wei, and Ming
+                                                                                                                                       deep neural networks from a computer vision perspective or a natu-
+                                         Zhou. 2020. LayoutLM: Pre-training of Text and Layout for Document
+                                         Image Understanding. In Proceedings of the 26th ACM SIGKDD Conference
+                                                                                                                                       ral language processing perspective, or a combination of them. Early
+                                         on Knowledge Discovery and Data Mining (KDD ’20), August 23–27, 2020,                         attempts usually focused on detecting and analyzing certain parts
+                                         Virtual Event, CA, USA. ACM, New York, NY, USA, 9 pages. https://doi.org/                     of a document, such as tabular areas. [7] were the first to propose a
+                                         10.1145/3394486.3403172                                                                       table detection method for PDF documents based on Convolutional
+                                         ∗ Equal contributions during internship at Microsoft Research Asia.                           Neural Networks (CNN). After that, [21, 24, 29] also leveraged more
+                                                                                                                                       advanced Faster R-CNN model [19] or Mask R-CNN model [9] to
+                                         Permission to make digital or hard copies of all or part of this work for personal or         further improve the accuracy of document layout analysis. In addi-
+                                         classroom use is granted without fee provided that copies are not made or distributed
+                                         for profit or commercial advantage and that copies bear this notice and the full citation
+                                                                                                                                       tion, [28] presented an end-to-end, multimodal, fully convolutional
+                                         on the first page. Copyrights for components of this work owned by others than ACM            network for extracting semantic structures from document images,
+                                         must be honored. Abstracting with credit is permitted. To copy otherwise, or republish,       taking advantage of text embeddings from pre-trained NLP models.
+                                         to post on servers or to redistribute to lists, requires prior specific permission and/or a
+                                         fee. Request permissions from permissions@acm.org.                                            More recently, [15] introduced a Graph Convolutional Networks
+                                         KDD ’20, August 23–27, 2020, Virtual Event, CA, USA                                           (GCN) based model to combine textual and visual information for
+                                         © 2020 Association for Computing Machinery.
+                                         ACM ISBN 978-1-4503-7998-4/20/08. . . $15.00
+                                         https://doi.org/10.1145/3394486.3403172                                                       1 https://sites.google.com/view/di2019
+                       (a)                            (b)                                  (c)                              (d)
+
+                              Figure 1: Scanned images of business documents with different layouts and formats
+
+
+information extraction from business documents. Although these           articles, presentation, scientific publication, questionnaire, resume,
+models have made significant progress in the document AI area            scientific report, specification, and many others, which is ideal for
+with deep neural networks, most of these methods confront two            large-scale self-supervised pre-training. We select three benchmark
+limitations: (1) They rely on a few human-labeled training samples       datasets as the downstream tasks to evaluate the performance of the
+without fully exploring the possibility of using large-scale unla-       pre-trained LayoutLM model. The first is the FUNSD dataset3 [10]
+beled training samples. (2) They usually leverage either pre-trained     that is used for spatial layout analysis and form understanding.
+CV models or NLP models, but do not consider a joint training of         The second is the SROIE dataset4 for Scanned Receipts Information
+textual and layout information. Therefore, it is important to inves-     Extraction. The third is the RVL-CDIP dataset5 [8] for document
+tigate how self-supervised pre-training of text and layout may help      image classification, which consists of 400,000 grayscale images in
+in the document AI area.                                                 16 classes. Experiments illustrate that the pre-trained LayoutLM
+   To this end, we propose LayoutLM, a simple yet effective pre-         model significantly outperforms several SOTA pre-trained models
+training method of text and layout for document image understand-        on these benchmark datasets, demonstrating the enormous advan-
+ing tasks. Inspired by the BERT model [4], where input textual           tage for pre-training of text and layout information in document
+information is mainly represented by text embeddings and position        image understanding tasks.
+embeddings, LayoutLM further adds two types of input embeddings:            The contributions of this paper are summarized as follows:
+(1) a 2-D position embedding that denotes the relative position of
+a token within a document; (2) an image embedding for scanned                 • For the first time, textual and layout information from scanned
+token images within a document. The architecture of LayoutLM is                 document images is pre-trained in a single framework. Image
+shown in Figure 2. We add these two input embeddings because                    features are also leveraged to achieve new state-of-the-art
+the 2-D position embedding can capture the relationship among                   results.
+tokens within a document, meanwhile the image embedding can                   • LayoutLM uses the masked visual-language model and the
+capture some appearance features such as font directions, types,                multi-label document classification as the training objectives,
+and colors. In addition, we adopt a multi-task learning objective for           which significantly outperforms several SOTA pre-trained
+LayoutLM, including a Masked Visual-Language Model (MVLM)                       models in document image understanding tasks.
+loss and a Multi-label Document Classification (MDC) loss, which              • The code and pre-trained models are publicly available at
+further enforces joint pre-training for text and layout. In this work,          https://aka.ms/layoutlm for more downstream tasks.
+our focus is the document pre-training based on scanned docu-
+ment images, while digital-born documents are less challenging           2     LAYOUTLM
+because they can be considered as a special case where OCR is            In this section, we briefly review the BERT model, and introduce
+not required, thus they are out of the scope of this paper. Specifi-     how we extend to jointly model text and layout information in the
+cally, the LayoutLM is pre-trained on the IIT-CDIP Test Collection       LayoutLM framework.
+1.02 [14], which contains more than 6 million scanned documents
+with 11 million scanned document images. The scanned documents
+are in a variety of categories, including letter, memo, email, file-
+folder, form, handwritten, invoice, advertisement, budget, news          3 https://guillaumejaume.github.io/FUNSD/
+                                                                         4 https://rrc.cvc.uab.es/?ch=13
+2 https://ir.nist.gov/cdip/                                              5 https://www.cs.cmu.edu/~aharley/rvl-cdip/
+                                                                    Downstream Tasks
+
+   Image
+   Embeddings                                                                                                                                               FC Layers
+                       +          +          +            +             +         +           +            +           +         +
+   LayoutLM
+                      [CLS]      Date     Routed:      January          11,      1994      Contract        No.        4011      0000
+   Embeddings
+
+
+                                                               Pre-trained LayoutLM
+
+   Text
+                     E([CLS])   E(Date)   E(Routed:)   E(January)      E(11,)   E(1994)   E(Contract)     E(No.)     E(4011)   E(0000)
+                                                                                                                                                     ROI
+   Embeddings                                                                                                                                              Faster R-CNN
+                       +          +          +            +             +         +           +            +           +         +
+   Position
+                      E(0)      E(86)      E(117)       E(227)        E(281)    E(303)     E(415)         E(468)     E(556)    E(589)
+   Embeddings (x0)                                                                                                                       Pre-built
+                       +          +          +            +             +         +           +            +           +         +
+   Position
+                      E(0)      E(138)     E(138)       E(138)        E(138)    E(139)     E(138)         E(139)     E(139)    E(139)
+                                                                                                                                           OCR/
+   Embeddings (y0)                                                                                                                         PDF
+                       +          +          +            +             +         +           +            +           +         +
+   Position                                                                                                                               Parser
+                     E(maxW)    E(112)     E(162)       E(277)        E(293)    E(331)     E(464)         E(487)     E(583)    E(621)
+   Embeddings (x1)
+                       +          +          +            +             +         +           +            +           +         +
+   Position
+                     E(maxH)    E(148)     E(148)       E(153)        E(148)    E(149)     E(149)         E(149)     E(150)    E(150)
+   Embeddings (y1)
+
+
+Figure 2: An example of LayoutLM, where 2-D layout and image embeddings are integrated into the original BERT architecture.
+The LayoutLM embeddings and image embeddings from Faster R-CNN work together for downstream tasks.
+
+
+2.1    The BERT Model                                                                                   substantially improve the language representation in a visually rich
+The BERT model is an attention-based bidirectional language mod-                                        document, which are:
+eling approach. It has been verified that the BERT model shows
+                                                                                                           Document Layout Information. It is evident that the relative po-
+effective knowledge transfer from the self-supervised task with
+                                                                                                        sitions of words in a document contribute a lot to the semantic
+large-scale training data. The architecture of BERT is basically a
+                                                                                                        representation. Taking form understanding as an example, given a
+multi-layer bidirectional Transformer encoder. It accepts a sequence
+                                                                                                        key in a form (e.g., “Passport ID:”), its corresponding value is much
+of tokens and stacks multiple layers to produce final representa-
+                                                                                                        more likely on its right or below instead of on the left or above.
+tions. In detail, given a set of tokens processed using WordPiece, the
+                                                                                                        Therefore, we can embed these relative positions information as
+input embeddings are computed by summing the corresponding
+                                                                                                        2-D position representation. Based on the self-attention mechanism
+word embeddings, position embeddings, and segment embeddings.
+                                                                                                        within the Transformer, embedding 2-D position features into the
+Then, these input embeddings are passed through a multi-layer
+                                                                                                        language representation will better align the layout information
+bidirectional Transformer that can generate contextualized repre-
+                                                                                                        with the semantic representation.
+sentations with an adaptive attention mechanism.
+   There are two steps in the BERT framework: pre-training and                                             Visual Information. Compared with the text information, the
+fine-tuning. During the pre-training, the model uses two objectives                                     visual information is another significantly important feature in doc-
+to learn the language representation: Masked Language Modeling                                          ument representations. Typically, documents contain some visual
+(MLM) and Next Sentence Prediction (NSP), where MLM randomly                                            signals to show the importance and priority of document segments.
+masks some input tokens and the objective is to recover these                                           The visual information can be represented by image features and ef-
+masked tokens, and NSP is a binary classification task taking a                                         fectively utilized in document representations. For document-level
+pair of sentences as inputs and classifying whether they are two                                        visual features, the whole image can indicate the document layout,
+consecutive sentences. In the fine-tuning, task-specific datasets are                                   which is an essential feature for document image classification. For
+used to update all parameters in an end-to-end way. The BERT                                            word-level visual features, styles such as bold, underline, and italic,
+model has been successfully applied in a set of NLP tasks.                                              are also significant hints for the sequence labeling tasks. There-
+                                                                                                        fore, we believe that combining the image features with traditional
+2.2    The LayoutLM Model                                                                               text representations can bring richer semantic representations to
+                                                                                                        documents.
+Although BERT-like models become the state-of-the-art techniques
+on several challenging NLP tasks, they usually leverage text infor-
+mation only for any kind of inputs. When it comes to visually rich                                      2.3        Model Architecture
+documents, there is much more information that can be encoded                                           To take advantage of existing pre-trained models and adapt to
+into the pre-trained model. Therefore, we propose to utilize the                                        document image understanding tasks, we use the BERT architecture
+visually rich information from document layouts and align them                                          as the backbone and add two new input embeddings: a 2-D position
+with the input texts. Basically, there are two types of features which                                  embedding and an image embedding.
+   2-D Position Embedding. Unlike the position embedding that                     receipt understanding task as well as a document image classifica-
+models the word position in a sequence, 2-D position embedding                    tion task. For the form and receipt understanding tasks, LayoutLM
+aims to model the relative spatial position in a document. To repre-              predicts {B, I, E, S, O} tags for each token and uses sequential label-
+sent the spatial position of elements in scanned document images,                 ing to detect each type of entity in the dataset. For the document
+we consider a document page as a coordinate system with the top-                  image classification task, LayoutLM predicts the class labels using
+left origin. In this setting, the bounding box can be precisely defined           the representation of the [CLS] token.
+by (x 0 , y0 , x 1 , y1 ), where (x 0 , y0 ) corresponds to the position of the
+upper left in the bounding box, and (x 1 , y1 ) represents the position           3 EXPERIMENTS
+of the lower right. We add four position embedding layers with two                3.1 Pre-training Dataset
+embedding tables, where the embedding layers representing the
+same dimension share the same embedding table. This means that                    The performance of pre-trained models is largely determined by
+we look up the position embedding of x 0 and x 1 in the embedding                 the scale and quality of datasets. Therefore, we need a large-scale
+table X and lookup y0 and y1 in table Y .                                         scanned document image dataset to pre-train the LayoutLM model.
+                                                                                  Our model is pre-trained on the IIT-CDIP Test Collection 1.0, which
+   Image Embedding. To utilize the image feature of a document and                contains more than 6 million documents, with more than 11 million
+align the image feature with the text, we add an image embedding                  scanned document images. Moreover, each document has its cor-
+layer to represent image features in language representation. In                  responding text and metadata stored in XML files. The text is the
+more detail, with the bounding box of each word from OCR results,                 content produced by applying OCR to document images. The meta-
+we split the image into several pieces, and they have a one-to-one                data describes the properties of the document, such as the unique
+correspondence with the words. We generate the image region                       identity and document labels. Although the metadata contains er-
+features with these pieces of images from the Faster R-CNN [19]                   roneous and inconsistent tags, the scanned document images in
+model as the token image embeddings. For the [CLS] token, we                      this large-scale dataset are perfectly suitable for pre-training our
+also use the Faster R-CNN model to produce embeddings using the                   model.
+whole scanned document image as the Region of Interest (ROI) to
+benefit the downstream tasks which need the representation of the                 3.2    Fine-tuning Dataset
+[CLS] token.                                                                          The FUNSD Dataset. We evaluate our approach on the FUNSD
+                                                                                  dataset for form understanding in noisy scanned documents. This
+                                                                                  dataset includes 199 real, fully annotated, scanned forms with 9,707
+2.4     Pre-training LayoutLM
+                                                                                  semantic entities and 31,485 words. These forms are organized as a
+   Task #1: Masked Visual-Language Model. Inspired by the masked                  list of semantic entities that are interlinked. Each semantic entity
+language model, we propose the Masked Visual-language Model                       comprises a unique identifier, a label (i.e., question, answer, header,
+(MVLM) to learn the language representation with the clues of 2-D                 or other), a bounding box, a list of links with other entities, and a
+position embeddings and text embeddings. During the pre-training,                 list of words. The dataset is split into 149 training samples and 50
+we randomly mask some of the input tokens but keep the corre-                     testing samples. We adopt the word-level F1 score as the evaluation
+sponding 2-D position embeddings, and then the model is trained                   metric.
+to predict the masked tokens given the contexts. In this way, the
+LayoutLM model not only understands the language contexts but                        The SROIE Dataset. We also evaluate our model on the SROIE
+also utilizes the corresponding 2-D position information, thereby                 dataset for receipt information extraction (Task 3). The dataset
+bridging the gap between the visual and language modalities.                      contains 626 receipts for training and 347 receipts for testing. Each
+                                                                                  receipt is organized as a list of text lines with bounding boxes. Each
+   Task #2: Multi-label Document Classification. For document im-                 receipt is labeled with four types of entities which are {company,
+age understanding, many tasks require the model to generate high-                 date, address, total}. The evaluation metric is the exact match of the
+quality document-level representations. As the IIT-CDIP Test Col-                 entity recognition results in the F1 score.
+lection includes multiple tags for each document image, we also                      The RVL-CDIP Dataset. The RVL-CDIP dataset consists of 400,000
+use a Multi-label Document Classification (MDC) loss during the                   grayscale images in 16 classes, with 25,000 images per class. There
+pre-training phase. Given a set of scanned documents, we use the                  are 320,000 training images, 40,000 validation images, and 40,000
+document tags to supervise the pre-training process so that the                   test images. The images are resized, so their largest dimension does
+model can cluster the knowledge from different domains and gener-                 not exceed 1,000 pixels. The 16 classes include {letter, form, email,
+ate better document-level representation. Since the MDC loss needs                handwritten, advertisement, scientific report, scientific publication,
+the label for each document image that may not exist for larger                   specification, file folder, news article, budget, invoice, presentation,
+datasets, it is optional during the pre-training and may not be used              questionnaire, resume, memo}. The evaluation metric is the overall
+for pre-training larger models in the future. We will compare the                 classification accuracy.
+performance of MVLM and MVLM+MDC in Section 3.
+                                                                                  3.3    Document Pre-processing
+2.5     Fine-tuning LayoutLM                                                      To utilize the layout information of each document, we need to
+The pre-trained LayoutLM model is fine-tuned on three document                    obtain the location of each token. However, the pre-training dataset
+image understanding tasks, including a form understanding task, a                 (IIT-CDIP Test Collection) only contains pure texts while missing
+their corresponding bounding boxes. In this case, we re-process the             of predicting the relations between semantic entities. In this work,
+scanned document images to obtain the necessary layout informa-                 we focus on the semantic labeling task, while semantic linking
+tion. Like the original pre-processing in IIT-CDIP Test Collection,             is out of the scope. To fine-tune LayoutLM on this task, we treat
+we similarly process the dataset by applying OCR to document                    semantic labeling as a sequence labeling problem. We pass the final
+images. The difference is that we obtain both the recognized words              representation into a linear layer followed by a softmax layer to
+and their corresponding locations in the document image. Thanks                 predict the label of each token. The model is trained for 100 epochs
+to Tesseract6 , an open-source OCR engine, we can easily obtain the             with a batch size of 16 and a learning rate of 5e-5.
+recognition as well as the 2-D positions. We store the OCR results in
+hOCR format, a standard specification format which clearly defines                  Receipt Understanding. This task requires filling several pre-
+the OCR results of one single document image using a hierarchical               defined semantic slots according to the scanned receipt images.
+representation.                                                                 For instance, given a set of receipts, we need to fill specific slots (
+                                                                                i.g., company, address, date, and total). Different from the form un-
+3.4     Model Pre-training                                                      derstanding task that requires labeling all matched entities and key-
+                                                                                value pairs, the number of semantic slots is fixed with pre-defined
+We initialize the weight of LayoutLM model with the pre-trained
+                                                                                keys. Therefore, the model only needs to predict the corresponding
+BERT base model. Specifically, our BASE model has the same ar-
+                                                                                values using the sequence labeling method.
+chitecture: a 12-layer Transformer with 768 hidden sizes, and 12
+attention heads, which contains about 113M parameters. Therefore,                  Document Image Classification. Given a visually rich document,
+we use the BERT base model to initialize all modules in our model               this task aims to predict the corresponding category for each doc-
+except the 2-D position embedding layer. For the LARGE setting,                 ument image. Distinct from the existing image-based approaches,
+our model has a 24-layer Transformer with 1,024 hidden sizes and                our model includes not only image representations but also text and
+16 attention heads, which is initialized by the pre-trained BERT                layout information using the multimodal architecture in LayoutLM.
+LARGE model and contains about 343M parameters. Following [4],                  Therefore, our model can combine the text, layout, and image in-
+we select 15% of the input tokens for prediction. We replace these              formation in a more effective way. To fine-tune our model on this
+masked tokens with the [MASK] token 80% of the time, a random to-               task, we concatenate the output from the LayoutLM model and the
+ken 10% of the time, and an unchanged token 10% of the time. Then,              whole image embedding, followed by a softmax layer for category
+the model predicts the corresponding token with the cross-entropy               prediction. We fine-tune the model for 30 epochs with a batch size
+loss.                                                                           of 40 and a learning rate of 2e-5.
+    In addition, we also add the 2-D position embedding layers with
+four embedding representations (x 0 , y0 , x 1 , y1 ), where (x 0 , y0 ) cor-
+                                                                                3.6    Results
+responds to the position of the upper left in the bounding box, and
+(x 1 , y1 ) represents the position of the lower right. Considering that           Form Understanding. We evaluate the form understanding task
+the document layout may vary in different page size, we scale the               on the FUNSD dataset. The experiment results are shown in Table 1.
+actual coordinate to a “virtual” coordinate: the actual coordinate is           We compare the LayoutLM model with two SOTA pre-trained NLP
+scaled to have a value from 0 to 1,000. Furthermore, we also use the            models: BERT and RoBERTa [16]. The BERT BASE model achieves
+ResNet-101 model as the backbone network in the Faster R-CNN                    0.603 and while the LARGE model achieves 0.656 in F1. Compared
+model, which is pre-trained on the Visual Genome dataset [12].                  to BERT, the RoBERTa performs much better on this dataset as it is
+    We train our model on 8 NVIDIA Tesla V100 32GB GPUs with a                  trained using larger data with more epochs. Due to the time limita-
+total batch size of 80. The Adam optimizer is used with an initial              tion, we present 4 settings for LayoutLM, which are 500K document
+learning rate of 5e-5 and a linear decay learning rate schedule. The            pages with 6 epochs, 1M with 6 epochs, 2M with 6 epochs as well
+BASE model takes 80 hours to finish one epoch on 11M documents,                 as 11M with 2 epochs. It is observed that the LayoutLM model sub-
+while the LARGE model takes nearly 170 hours to finish one epoch.               stantially outperforms existing SOTA pre-training baselines. With
+                                                                                the BASE architecture, the LayoutLM model with 11M training
+3.5     Task-specific Fine-tuning                                               data achieves 0.7866 in F1, which is much higher than BERT and
+                                                                                RoBERTa with the similar size of parameters. In addition, we also
+We evaluate the LayoutLM model on three document image under-
+                                                                                add the MDC loss in the pre-training step and it does bring substan-
+standing tasks: Form Understanding, Receipt Understanding,
+                                                                                tial improvements on the FUNSD dataset. Finally, the LayoutLM
+and Document Image Classification. We follow the typical fine-
+                                                                                model achieves the best performance of 0.7927 when using the text,
+tuning strategy and update all parameters in an end-to-end way on
+                                                                                layout, and image information at the same time.
+task-specific datasets.
+                                                                                   In addition, we also evaluate the LayoutLM model with different
+   Form Understanding. This task requires extracting and structur-              data and epochs on the FUNSD dataset, which is shown in Table 2.
+ing the textual content of forms. It aims to extract key-value pairs            For different data settings, we can see that the overall accuracy
+from the scanned form images. In more detail, this task includes                is monotonically increased as more epochs are trained during the
+two sub-tasks: semantic labeling and semantic linking. Semantic                 pre-training step. Furthermore, the accuracy is also improved as
+labeling is the task of aggregating words as semantic entities and              more data is fed into the LayoutLM model. As the FUNSD dataset
+assigning pre-defined labels to them. Semantic linking is the task              contains only 149 images for fine-tuning, the results confirm that
+                                                                                the pre-training of text and layout is effective for scanned document
+6 https://github.com/tesseract-ocr/tesseract                                    understanding especially with low resource settings.
+                     Modality                        Model                 Precision      Recall      F1        #Parameters
+                                          BERTBASE                           0.5469        0.671   0.6026          110M
+                                          RoBERTaBASE                        0.6349       0.6975   0.6648          125M
+                      Text only
+                                          BERTLARGE                          0.6113       0.7085   0.6563          340M
+                                          RoBERTaLARGE                        0.678       0.7391   0.7072          355M
+                                          LayoutLMBASE (500K, 6 epochs)      0.665        0.7355   0.6985          113M
+                   Text + Layout          LayoutLMBASE (1M, 6 epochs)        0.6909       0.7735   0.7299          113M
+                      MVLM                LayoutLMBASE (2M, 6 epochs)        0.7377       0.782    0.7592          113M
+                                          LayoutLMBASE (11M, 2 epochs)       0.7597       0.8155   0.7866          113M
+                   Text + Layout          LayoutLMBASE (1M, 6 epochs)        0.7076       0.7695   0.7372          113M
+                   MVLM+MDC               LayoutLMBASE (11M, 1 epoch)        0.7194       0.7780   0.7475          113M
+                   Text + Layout          LayoutLMLARGE (1M, 6 epochs)       0.7171       0.805    0.7585          343M
+                      MVLM                LayoutLMLARGE (11M, 1 epoch)       0.7536       0.806    0.7789          343M
+               Text + Layout + Image      LayoutLMBASE (1M, 6 epochs)        0.7101       0.7815   0.7441          160M
+                       MVLM               LayoutLMBASE (11M, 2 epochs)       0.7677       0.8195   0.7927          160M
+                              Table 1: Model accuracy (Precision, Recall, F1) on the FUNSD dataset
+
+
+
+                            # Pre-training Data     # Pre-training Epochs      Precision     Recall        F1
+                                                           1 epoch               0.5779      0.6955    0.6313
+                                                           2 epochs              0.6217      0.705     0.6607
+                                                           3 epochs              0.6304      0.718     0.6713
+                                    500K
+                                                           4 epochs              0.6383      0.7175    0.6756
+                                                           5 epochs              0.6568      0.734     0.6933
+                                                           6 epochs              0.665       0.7355    0.6985
+                                                           1 epoch               0.6156      0.7005    0.6552
+                                                           2 epochs              0.6545      0.737     0.6933
+                                                           3 epochs              0.6794      0.762     0.7184
+                                     1M
+                                                           4 epochs              0.6812      0.766     0.7211
+                                                           5 epochs              0.6863      0.7625    0.7224
+                                                           6 epochs              0.6909      0.7735    0.7299
+                                                           1 epoch               0.6599      0.7355    0.6957
+                                                           2 epochs              0.6938      0.759     0.7249
+                                                           3 epochs              0.6915      0.7655    0.7266
+                                     2M
+                                                           4 epochs              0.7081      0.781     0.7427
+                                                           5 epochs              0.7228      0.7875    0.7538
+                                                           6 epochs              0.7377      0.782     0.7592
+                                                           1 epoch               0.7464      0.7815    0.7636
+                                    11M
+                                                           2 epochs              0.7597      0.8155    0.7866
+        Table 2: LayoutLMBASE (Text + Layout, MVLM) accuracy with different data and epochs on the FUNSD dataset
+
+
+
+   Furthermore, we compare different initialization methods for            Receipt Understanding. We evaluate the receipt understanding
+the LayoutLM model including from scratch, BERT and RoBERTa.            task using the SROIE dataset. The results are shown in Table 4. As
+The results in Table 3 show that the LayoutLMBASE model initial-        we only test the performance of the Key Information Extraction
+ized with RoBERTaBASE outperforms BERTBASE by 2.1 points in F1.         task in SROIE, we would like to eliminate the effect of incorrect
+For the LARGE setting, the LayoutLMLARGE model initialized with         OCR results. Therefore, we pre-process the training data by using
+RoBERTaLARGE further improve 1.3 points over the BERTLARGE              the ground truth OCR and run a set of experiments using the base-
+model. We will pre-train more models with RoBERTa as the initial-       line models (BERT & RoBERTa) as well as the LayoutLM model.
+ization in the future, especially for the LARGE settings.               The results show that the LayoutLMLARGE model trained with 11M
+                              Initialization                  Model               Precision    Recall      F1
+                               SCRATCH            LayoutLMBASE (1M, 6 epochs)       0.5630      0.6728   0.6130
+                                BERTBASE          LayoutLMBASE (1M, 6 epochs)       0.6909      0.7735   0.7299
+                              RoBERTaBASE         LayoutLMBASE (1M, 6 epochs)       0.7173      0.7888   0.7514
+                               SCRATCH           LayoutLMLARGE (11M, 1 epoch)       0.6845      0.7804   0.7293
+                               BERTLARGE         LayoutLMLARGE (11M, 1 epoch)       0.7536      0.8060   0.7789
+                             RoBERTaLARGE        LayoutLMLARGE (11M, 1 epoch)       0.7681      0.8188   0.7926
+                       Table 3: Different initialization methods for BASE and LARGE (Text + Layout, MVLM)
+
+
+
+document images achieve an F1 score of 0.9524, which is signifi-         a physical page structure. They further reduced the time complexity
+cantly better than the first place in the competition leaderboard.       by using heuristics and path compression algorithms.
+This result also verifies that the pre-trained LayoutLM not only per-       The top-down methods often recursively split a page into columns,
+forms well on the in-domain dataset (FUNSD) but also outperforms         blocks, text lines, and tokens. [6] propose replacing the basic unit
+several strong baselines on the out-of-domain dataset like SROIE.        with the black pixels from all the pixels, and the method decom-
+                                                                         posed the document using the recursive the X-Y cut algorithm to
+   Document Image Classification. Finally, we evaluate the docu-         establish an X-Y tree, which makes complex documents decompose
+ment image classification task using the RVL-CDIP dataset. Doc-          more easily. Although these methods perform well on some doc-
+ument images are different from other natural images as most of          uments, they require extensive human efforts to figure out better
+the content in document images are texts in a variety of styles and      rules, while sometimes failing to generalize to documents from
+layouts. Traditionally, image-based classification models with pre-      other sources. Therefore, it is inevitable to leverage machine learn-
+training perform much better than the text-based models, which           ing approaches in the DAR research.
+is shown in Table 5. We can see that either BERT or RoBERTa
+underperforms the image-based approaches, illustrating that text         4.2    Machine Learning Approaches
+information is not sufficient for this task, and it still needs layout
+                                                                         With the development of conventional machine learning, statistical
+and image features. We address this issue by using the LayoutLM
+                                                                         machine learning approaches [17, 22] have become the mainstream
+model for this task. Results show that, even without the image
+                                                                         for document segmentation tasks during the past decade. [22] con-
+features, LayoutLM still outperforms the single model of the image-
+                                                                         sider the layout information of a document as a parsing problem,
+based approaches. After integrating the image embeddings, the
+                                                                         and globally search the optimal parsing tree based on a grammar-
+LayoutLM achieves the accuracy of 94.42%, which is significantly
+                                                                         based loss function. They utilize a machine learning approach to
+better than several SOTA baselines for document image classifi-
+                                                                         select features and train all parameters during the parsing process.
+cation. It is observed that our model performs best in the "email"
+                                                                         Meanwhile, artificial neural networks [17] have been extensively
+category while performs worst in the "form" category. We will
+                                                                         applied to document analysis and recognition. Most efforts have
+further investigate how to take advantage of both pre-trained Lay-
+                                                                         been devoted to the recognition of isolated handwritten and printed
+outLM and image models, as well as involve image information in
+                                                                         characters with widely recognized successful results. In addition to
+the pre-training step for the LayoutLM model.
+                                                                         the ANN model, SVM and GMM [27] have been used in document
+                                                                         layout analysis tasks. For machine learning approaches, they are
+4     RELATED WORK                                                       usually time-consuming to design manually crafted features and
+The research of Document Analysis and Recognition (DAR) dates            difficult to obtain a highly abstract semantic context. In addition,
+to the early 1990s. The mainstream approaches can be divided             these methods usually relied on visual cues but ignored textual
+into three categories: rule-based approaches, conventional machine       information.
+learning approaches, and deep learning approaches.
+                                                                         4.3    Deep Learning Approaches
+4.1    Rule-based Approaches                                             Recently, deep learning methods have become the mainstream and
+The rule-based approaches [6, 13, 18, 23] contain two types of anal-     de facto standard for many machine learning problems. Theoreti-
+ysis methods: bottom-up and top-down. Bottom-up methods [5,              cally, they can fit any arbitrary functions through the stacking of
+13, 23] usually detect the connected components of black pixels as       multi-layer neural networks and have been verified to be effective
+the basic computational units in document images, and the docu-          in many research areas. [28] treat the document semantic structure
+ment segmentation process is to combine them into higher-level           extraction task as a pixel-by-pixel classification problem. They pro-
+structures through different heuristics and label them according         pose a multimodal neural network that considers visual and textual
+to different structural features. Docstrum algorithm [18] is among       information, while the limitation of this work is that they only
+the earliest successful bottom-up algorithms that are based on the       used the network to assist heuristic algorithms to classify candidate
+connected component analysis. It groups connected components             bounding boxes rather than an end-to-end approach. [26] propose a
+on a polar structure to derive the final segmentation. [23] use a        lightweight model of document layout analysis for mobile and cloud
+special distance-metric between different components to construct        services. The model uses one-dimensional information of images for
+                      Modality                       Model                  Precision    Recall      F1       #Parameters
+                                          BERTBASE                            0.9099      0.9099   0.9099        110M
+                                          RoBERTaBASE                         0.9107      0.9107   0.9107        125M
+                      Text only
+                                          BERTLARGE                           0.9200      0.9200   0.9200        340M
+                                          RoBERTaLARGE                        0.9280      0.9280   0.9280        355M
+                                          LayoutLMBASE (500K, 6 epochs)       0.9388      0.9388   0.9388        113M
+                    Text + Layout         LayoutLMBASE (1M, 6 epochs)         0.9380      0.9380   0.9380        113M
+                       MVLM               LayoutLMBASE (2M, 6 epochs)         0.9431      0.9431   0.9431        113M
+                                          LayoutLMBASE (11M, 2 epochs)        0.9438      0.9438   0.9438        113M
+                    Text + Layout         LayoutLMBASE (1M, 6 epochs)         0.9402      0.9402   0.9402        113M
+                    MVLM+MDC              LayoutLMBASE (11M, 1 epoch)         0.9460      0.9460   0.9460        113M
+                    Text + Layout         LayoutLMLARGE (1M, 6 epochs)        0.9416     0.9416    0.9416        343M
+                       MVLM               LayoutLMLARGE (11M, 1 epoch)        0.9524     0.9524    0.9524        343M
+               Text + Layout + Image      LayoutLMBASE (1M, 6 epochs)         0.9416      0.9416   0.9416        160M
+                       MVLM               LayoutLMBASE (11M, 2 epochs)        0.9467      0.9467   0.9467        160M
+                      Baseline            Ranking 1st in SROIE                0.9402      0.9402   0.9402          -
+                                 Table 4: Model accuracy (Precision, Recall, F1) on the SROIE dataset
+
+
+
+                                 Modality                        Model                 Accuracy    #Parameters
+                                                  BERTBASE                              89.81%         110M
+                                                  RoBERTaBASE                           90.06%         125M
+                                  Text only
+                                                  BERTLARGE                             89.92%         340M
+                                                  RoBERTaLARGE                          90.11%         355M
+                                                  LayoutLMBASE (500K, 6 epochs)         91.25%         113M
+                             Text + Layout        LayoutLMBASE (1M, 6 epochs)           91.48%         113M
+                                MVLM              LayoutLMBASE (2M, 6 epochs)           91.65%         113M
+                                                  LayoutLMBASE (11M, 2 epochs)          91.78%         113M
+                             Text + Layout        LayoutLMBASE (1M, 6 epochs)           91.74%         113M
+                             MVLM+MDC             LayoutLMBASE (11M, 1 epoch)           91.78%         113M
+                             Text + Layout        LayoutLMLARGE (1M, 6 epochs)          91.88%         343M
+                                MVLM              LayoutLMLARGE (11M, 1 epoch)          91.90%         343M
+                         Text + Layout + Image    LayoutLMBASE (1M, 6 epochs)           94.31%         160M
+                                 MVLM             LayoutLMBASE (11M, 2 epochs)          94.42%         160M
+                                                  VGG-16 [1]                            90.97%            -
+                                                  Stacked CNN Single [2]                91.11%            -
+                                                  Stacked CNN Ensemble [2]              92.21%            -
+                                  Baselines       InceptionResNetV2 [25]                92.63%            -
+                                                  LadderNet [20]                        92.77%            -
+                                                  Multimodal Single [3]                 93.03%            -
+                                                  Multimodal Ensemble [3]               93.07%            -
+                                       Table 5: Classification accuracy on the RVL-CDIP dataset
+
+
+
+inference and compares it with the model using two-dimensional in-       Faster R-CNN model that involves the inherently localized nature
+formation, achieving comparable accuracy in the experiments. [11]        of article contents to improve region detection performance.
+make use of a fully convolutional encoder-decoder network that              Existing deep learning approaches for DAR usually confront
+predicts a segmentation mask and bounding boxes, and the model           two limitations: (1) The models often rely on limited labeled data
+significantly outperforms approaches based on sequential text or         while leaving a large amount of unlabeled data unused. (2) Current
+document images. [24] incorporate contextual information into the        deep learning models usually leverage pre-trained CV models or
+NLP models, but do not consider the joint pre-training of text and                         [12] Ranjay Krishna, Yuke Zhu, Oliver Groth, Justin Johnson, Kenji Hata, Joshua
+layout. LayoutLM addresses these two limitations and achieves                                   Kravitz, Stephanie Chen, Yannis Kalantidis, Li-Jia Li, David A Shamma, Michael
+                                                                                                Bernstein, and Li Fei-Fei. 2016. Visual Genome: Connecting Language and Vision
+much better performance compared with the previous baselines.                                   Using Crowdsourced Dense Image Annotations. https://arxiv.org/abs/1602.07332
+                                                                                           [13] Frank Lebourgeois, Z Bublinski, and H Emptoz. 1992. A fast and efficient method
+                                                                                                for extracting text paragraphs and graphics from unconstrained documents. In
+5     CONCLUSION AND FUTURE WORK                                                                Proceedings., 11th IAPR International Conference on Pattern Recognition. Vol. II.
+We present LayoutLM, a simple yet effective pre-training technique                              Conference B: Pattern Recognition Methodology and Systems. IEEE, 272–276.
+                                                                                           [14] D. Lewis, G. Agam, S. Argamon, O. Frieder, D. Grossman, and J. Heard. 2006.
+with text and layout information in a single framework. Based on                                Building a Test Collection for Complex Document Information Processing. In
+the Transformer architecture as the backbone, LayoutLM takes                                    Proceedings of the 29th Annual International ACM SIGIR Conference on Research
+                                                                                                and Development in Information Retrieval (Seattle, Washington, USA) (SIGIR ’06).
+advantage of multimodal inputs, including token embeddings, lay-                                ACM, New York, NY, USA, 665–666. https://doi.org/10.1145/1148170.1148307
+out embeddings, and image embeddings. Meanwhile, the model                                 [15] Xiaojing Liu, Feiyu Gao, Qiong Zhang, and Huasha Zhao. 2019. Graph Convolu-
+can be easily trained in a self-supervised way based on large scale                             tion for Multimodal Information Extraction from Visually Rich Documents. In
+                                                                                                Proceedings of the 2019 Conference of the North American Chapter of the Association
+unlabeled scanned document images. We evaluate the LayoutLM                                     for Computational Linguistics: Human Language Technologies, Volume 2 (Indus-
+model on three tasks: form understanding, receipt understanding,                                try Papers). Association for Computational Linguistics, Minneapolis, Minnesota,
+and scanned document image classification. Experiments show                                     32–39. https://doi.org/10.18653/v1/N19-2005
+                                                                                           [16] Yinhan Liu, Myle Ott, Naman Goyal, Jingfei Du, Mandar Joshi, Danqi Chen, Omer
+that LayoutLM substantially outperforms several SOTA pre-trained                                Levy, Mike Lewis, Luke S. Zettlemoyer, and Veselin Stoyanov. 2019. RoBERTa: A
+models in these tasks.                                                                          Robustly Optimized BERT Pretraining Approach. ArXiv abs/1907.11692 (2019).
+                                                                                           [17] S. Marinai, M. Gori, and G. Soda. 2005. Artificial neural networks for document
+   For future research, we will investigate pre-training models with                            analysis and recognition. IEEE Transactions on Pattern Analysis and Machine
+more data and more computation resources. In addition, we will                                  Intelligence 27, 1 (Jan 2005), 23–35. https://doi.org/10.1109/TPAMI.2005.4
+also train LayoutLM using the LARGE architecture with text and                             [18] L. O’Gorman. 1993. The document spectrum for page layout analysis. IEEE
+                                                                                                Transactions on Pattern Analysis and Machine Intelligence 15, 11 (Nov 1993), 1162–
+layout, as well as involving image embeddings in the pre-training                               1173. https://doi.org/10.1109/34.244677
+step. Furthermore, we will explore new network architectures and                           [19] Shaoqing Ren, Kaiming He, Ross B. Girshick, and Jian Sun. 2015. Faster R-CNN:
+other self-supervised training objectives that may further unlock                               Towards Real-Time Object Detection with Region Proposal Networks. IEEE
+                                                                                                Transactions on Pattern Analysis and Machine Intelligence 39 (2015), 1137–1149.
+the power of LayoutLM.                                                                     [20] Ritesh Sarkhel and Arnab Nandi. 2019. Deterministic Routing between Lay-
+                                                                                                out Abstractions for Multi-Scale Classification of Visually Rich Documents. In
+                                                                                                Proceedings of the Twenty-Eighth International Joint Conference on Artificial In-
+REFERENCES                                                                                      telligence, IJCAI-19. International Joint Conferences on Artificial Intelligence
+ [1] Muhammad Zeshan Afzal, Andreas Kölsch, Sheraz Ahmed, and Marcus Liwicki.                   Organization, 3360–3366. https://doi.org/10.24963/ijcai.2019/466
+     2017. Cutting the Error by Half: Investigation of Very Deep CNN and Advanced          [21] Sebastian Schreiber, Stefan Agne, Ivo Wolf, Andreas Dengel, and Sheraz Ahmed.
+     Training Strategies for Document Image Classification. 2017 14th IAPR Inter-               2017. DeepDeSRT: Deep Learning for Detection and Structure Recognition of
+     national Conference on Document Analysis and Recognition (ICDAR) 01 (2017),                Tables in Document Images. 2017 14th IAPR International Conference on Document
+     883–888.                                                                                   Analysis and Recognition (ICDAR) 01 (2017), 1162–1167.
+ [2] Arindam Das, Saikat Roy, and Ujjwal Bhattacharya. 2018. Document Image                [22] Michael Shilman, Percy Liang, and Paul Viola. 2005. Learning nongenerative
+     Classification with Intra-Domain Transfer Learning and Stacked Generalization              grammatical models for document analysis. In Tenth IEEE International Conference
+     of Deep Convolutional Neural Networks. 2018 24th International Conference on               on Computer Vision (ICCV’05) Volume 1, Vol. 2. IEEE, 962–969.
+     Pattern Recognition (ICPR) (2018), 3180–3185.                                         [23] Anikó Simon, J-C Pret, and A Peter Johnson. 1997. A fast algorithm for bottom-up
+ [3] Tyler Dauphinee, Nikunj Patel, and Mohammad Mehdi Rashidi. 2019. Modular                   document layout analysis. IEEE Transactions on Pattern Analysis and Machine
+     Multimodal Architecture for Document Classification. ArXiv abs/1912.04376                  Intelligence 19, 3 (1997), 273–277.
+     (2019).                                                                               [24] Carlos Soto and Shinjae Yoo. 2019. Visual Detection with Context for Document
+ [4] Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. 2019. BERT:              Layout Analysis. In Proceedings of the 2019 Conference on Empirical Methods in
+     Pre-training of Deep Bidirectional Transformers for Language Understanding. In             Natural Language Processing and the 9th International Joint Conference on Natural
+     Proceedings of the 2019 Conference of the North American Chapter of the Association        Language Processing (EMNLP-IJCNLP). Association for Computational Linguistics,
+     for Computational Linguistics: Human Language Technologies, Volume 1 (Long and             Hong Kong, China, 3462–3468. https://doi.org/10.18653/v1/D19-1348
+     Short Papers). Association for Computational Linguistics, Minneapolis, Minnesota,     [25] Christian Szegedy, Sergey Ioffe, Vincent Vanhoucke, and Alex Alemi. 2016.
+     4171–4186. https://doi.org/10.18653/v1/N19-1423                                            Inception-v4, Inception-ResNet and the Impact of Residual Connections on Learn-
+ [5] Jaekyu Ha, Robert M Haralick, and Ihsin T Phillips. 1995. Document page                    ing. In AAAI.
+     decomposition by the bounding-box project. In Proceedings of 3rd International        [26] Matheus Palhares Viana and Dário Augusto Borges Oliveira. 2017. Fast CNN-
+     Conference on Document Analysis and Recognition, Vol. 2. IEEE, 1119–1122.                  Based Document Layout Analysis. 2017 IEEE International Conference on Computer
+ [6] Jaekyu Ha, Robert M Haralick, and Ihsin T Phillips. 1995. Recursive XY cut using           Vision Workshops (ICCVW) (2017), 1173–1180.
+     bounding boxes of connected components. In Proceedings of 3rd International           [27] H. Wei, M. Baechler, F. Slimane, and R. Ingold. 2013. Evaluation of SVM, MLP
+     Conference on Document Analysis and Recognition, Vol. 2. IEEE, 952–955.                    and GMM Classifiers for Layout Analysis of Historical Documents. In 2013 12th
+ [7] Leipeng Hao, Liangcai Gao, Xiaohan Yi, and Zhi Tang. 2016. A Table Detection               International Conference on Document Analysis and Recognition. 1220–1224. https:
+     Method for PDF Documents Based on Convolutional Neural Networks. 2016 12th                 //doi.org/10.1109/ICDAR.2013.247
+     IAPR Workshop on Document Analysis Systems (DAS) (2016), 287–292.                     [28] Xiaowei Yang, Ersin Yumer, Paul Asente, Mike Kraley, Daniel Kifer, and C. Lee
+ [8] Adam W. Harley, Alex Ufkes, and Konstantinos G. Derpanis. 2015. Evaluation of              Giles. 2017. Learning to Extract Semantic Structure from Documents Using
+     deep convolutional nets for document image classification and retrieval. 2015              Multimodal Fully Convolutional Neural Networks. 2017 IEEE Conference on
+     13th International Conference on Document Analysis and Recognition (ICDAR)                 Computer Vision and Pattern Recognition (CVPR) (2017), 4342–4351.
+     (2015), 991–995.                                                                      [29] Xu Zhong, Jianbin Tang, and Antonio Jimeno-Yepes. 2019. PubLayNet: largest
+ [9] Kaiming He, Georgia Gkioxari, Piotr Dollár, and Ross B. Girshick. 2017. Mask               dataset ever for document layout analysis. ArXiv abs/1908.07836 (2019).
+     R-CNN. CoRR abs/1703.06870 (2017). arXiv:1703.06870 http://arxiv.org/abs/1703.
+     06870
+[10] Guillaume Jaume, Hazim Kemal Ekenel, and Jean-Philippe Thiran. 2019. FUNSD:
+     A Dataset for Form Understanding in Noisy Scanned Documents. 2019 Interna-
+     tional Conference on Document Analysis and Recognition Workshops (ICDARW) 2
+     (2019), 1–6.
+[11] Anoop R Katti, Christian Reisswig, Cordula Guder, Sebastian Brarda, Steffen
+     Bickel, Johannes Höhne, and Jean Baptiste Faddoul. 2018. Chargrid: Towards
+     Understanding 2D Documents. In Proceedings of the 2018 Conference on Em-
+     pirical Methods in Natural Language Processing. Association for Computational
+     Linguistics, Brussels, Belgium, 4459–4469. https://doi.org/10.18653/v1/D18-1476
+

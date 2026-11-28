@@ -1,0 +1,744 @@
+                                         Résumé Parsing as Hierarchical Sequence Labeling: An
+                                         Empirical Study
+                                         Federico Retyk1 , Hermenegildo Fabregat1 , Juan Aizpuru1 , Mariana Taglio1 and Rabih Zbib1
+                                         1
+                                             Avature Machine Learning
+
+
+                                                                                Abstract
+                                                                                Extracting information from résumés is typically formulated as a two-stage problem, where the document is first segmented
+                                                                                into sections and then each section is processed individually to extract the target entities. Instead, we cast the whole problem
+                                                                                as sequence labeling in two levels —lines and tokens— and study model architectures for solving both tasks simultaneously.
+                                                                                We build high-quality résumé parsing corpora in English, French, Chinese, Spanish, German, Portuguese, and Swedish.
+                                                                                Based on these corpora, we present experimental results that demonstrate the effectiveness of the proposed models for the
+                                                                                information extraction task, outperforming approaches introduced in previous work. We conduct an ablation study of the
+                                                                                proposed architectures. We also analyze both model performance and resource efficiency, and describe the trade-offs for
+                                                                                model deployment in the context of a production environment.
+arXiv:2309.07015v1 [cs.CL] 13 Sep 2023
+
+
+
+
+                                                                                Keywords
+                                                                                Sequence labeling, deep learning, résumé parsing
+
+
+
+                                         1. Introduction                                                                                        icant effect on that of the downstream recommender
+                                                                                                                                                systems. However, the aforementioned diversity in the
+                                         Résumé parsing has become increasingly important in use of language in résumés makes the parsing problem
+                                         the context of digitalized recruitment processes. It in- challenging for pattern matching or other classical artifi-
+                                         volves the extraction of relevant information about a cial intelligence (AI) approaches. Effective solutions for
+                                         candidate from their résumé document into a structured this task, therefore, require the use of machine learning
+                                         data model. The extracted information, when integrated techniques.
+                                         with downstream recommender systems, can in turn help                                                     Existing industry-scale solutions for résumé parsing do
+                                         candidates and recruiters optimize their search.                                                       not make public detailed information about their systems.
+                                            Résumés1 exhibit significant diversity in their format On the other hand, previous academic research in this
+                                         and in their use of language due to differences in the back- domain focuses on constrained scenarios that are limited
+                                         ground, industry, and location of the candidates [1]. But in scope, in the complexity of the target label scheme, or
+                                         despite their unstructured nature, these documents are in terms of the size and quality of the annotated datasets.
+                                         typically organized into sections. Each one of these text Moreover, these works address the problem in two or
+                                         blocks contains important details about the candidate, more stages. In the first stage, they segment the résumé
+                                         such as their personal information, education history, into sections and groups [1, 2, 3]. Since résumés are
+                                         previous work experience, and professional skills. Addi- long text documents, this is generally approached as text
+                                         tionally, some sections depict a chronological progression classification of independent lines without document-
+                                         (e.g. work experience, education), and are naturally fur- level context. The second stage uses a section-specific
+                                         ther divided into groups. Within particular sections and sequence labeling model to extract the target entities
+                                         groups are different concepts or entities that are relevant from the text of each section.
+                                         to the recruitment process. For example, the full name                                                    In this work, we propose a joint model that labels the
+                                         of the candidate, their address, and their phone number full document as a whole. This is an unusual setting in
+                                         are typically present in the contact information section. academic literature for sequence labeling, as résumés are
+                                         Each group within the work experience section usually long text sequences and the set of labels is relatively big.
+                                         includes a period, a job title, and the employer’s name.                                               We show that the proposed system is not only efficient
+                                            Since résumé parsing occurs early on in the digitalized and convenient from an engineering point of view, but
+                                         recruitment process pipeline, its accuracy has a signif- it is also competitive with the two-stage alternative. We
+                                                                                                                                                compare it to previous approaches and we also study sev-
+                                         RecSys in HR’23: The 3rd Workshop on Recommender Systems for eral design-decisions of our system in terms of their effect
+                                         Human Resources, in conjunction with the 17th ACM Conference on on accuracy as well as in time and memory efficiency.
+                                         Recommender Systems, September 18–22, 2023, Singapore, Singapore. We share experimental observations on résumés in seven
+                                         $ machinelearning@avature.net (F. Retyk)
+                                                   © 2023 Copyright for this paper by its authors. Use permitted under Creative Commons License languages and provide insight into the deployment of
+                                             CEUR
+                                                   Attribution 4.0 International (CC BY 4.0).
+                                                   CEUR Workshop Proceedings (CEUR-WS.org)
+                                             Workshop
+                                                           http://ceur-ws.org
+                                                           ISSN 1613-0073
+                                                                                                                                                this system in production environments. In summary,
+                                           We use the term résumé synonymously with curriculum vitæ (CV). the main contributions of this paper are:
+                                             Proceedings
+
+
+                                         1
+     • Casting the task of résumé parsing as hierarchical      Yadav and Bethard (2018) and Li et al. (2022) for a more
+       sequence labeling, with line-level and token-level      comprehensive review of deep neural networks for se-
+       objectives, and presenting an efficient résumé          quence labeling [8, 9].
+       parsing architecture for simultaneous labeling             Prior work on parsing résumés usually divides the
+       at both levels. We propose two variants of this         problem into two tasks, and tackles each separately [1,
+       model: one optimized for latency and the other          2, 3, 10, 11]. The résumé is first segmented into sections
+       optimized for performance.                              and groups, and then section-specific sequence labeling
+                                                               models are applied to extract target entities. The early
+     • A comprehensive set of experiments on résumé            work by Tosik et al. (2015) focuses on the second task
+       parsing corpora in English, French, Chinese,            only, as they experiment with already-segmented Ger-
+       Spanish, German, Portuguese, and Swedish, each          man résumés [1]. They train named entity recognition
+       covering diverse industries and locations. We           models for the contact information and work experience
+       share our experience in the process of developing       sections, each with a small set of labels. The architecture
+       such annotations. These experiments compare             they apply uses word embeddings as direct features for
+       our proposed system to previous approaches and          the CRF.
+       include an extensive ablation study, examining             Zu et al. (2019) use a large set of English résumés col-
+       various design choices of the architecture.             lected from a single Chinese job board to experiment
+     • Insights into the process of deploying this model       with several architectures for each of the two stages [2].
+       in a global-scale production environment, where         For segmentation, they classify each line independently
+       candidates and recruiters from more than 150            (without document context). Then to extract entities,
+       countries use it to parse over 2 million résumés        they train different models for each section type. The
+       per month in all these languages. We analyze the        input to these sequence labeling models is the text of
+       trade-off between latency and performance for           each independent line. While for the line classification
+       the two variants of the model we propose.               task they use manually annotated samples, the sequence
+                                                               labeling models are trained using automatic annotations
+   Our empirical study suggests that the proposed hi-          based on gazetteers and dictionaries.
+erarchical sequence labeling model can parse résumés              Barducci et al. (2022) work with Italian résumés. They
+effectively and outperform previous work, even with a          first segment the résumé using a pattern-matching ap-
+task definition that involves labeling significantly large     proach that relies on a language- and country-specific
+text sequences and a relatively large number of entity         dictionary of keywords [3]. After this, they train inde-
+labels.                                                        pendent sequence labeling models for each section type.
+                                                               The architecture they use for the sequence labeling com-
+                                                               ponent is based on the approach described above that
+2. Related Work                                                uses BERT [7] with a classification layer on top.
+                                                                  Finally, Pinzon et al. (2020) work with a small corpus of
+Our work builds upon prior research on deep learning           English résumés [12]. They bypass the segmentation task
+for sequence labeling, specifically those applying neu-        (ignoring sections and groups) and propose a model that
+ral networks in combination with Conditional Random            directly extracts entities from the résumé text. They use a
+Fields (CRFs) to various sequence labeling tasks. Huang        BiRNN+CRF model for the token-level sequence labeling
+et al. (2015) investigated an architecture based on Bidirec-   task. Among the related work we examined, this is the
+tional Recurrent Neural Networks (BiRNNs) and CRFs [4].        only one that made their dataset public. Nevertheless,
+They use both word embeddings and handcrafted fea-             a manual examination of the corpus led us to conclude
+tures as initial representations. Lample et al. (2016) ex-     that the sample is far from representative of real-world
+tended this architecture by introducing character-based        English résumés and that the labeling scheme they use
+representations of tokens as a third source of information     is limited and inadequate for our scope.
+for the initial features [5]. An alternative character-based      We extend the previous work by exploring a joined
+approach was proposed by Akbik et al. (2018), which uses       architecture that predicts labels for both lines and tokens,
+a BiRNN over the character sequence to extract contextu-       treating each as a sequence labeling task. Furthermore,
+alized representations that are then fed to a token-level      as in Pinzon et al. (2020) [12], we unify the extraction of
+BiRNN+CRF [6]. In addition, Devlin et al. (2019) intro-        entities for any section. This setup is challenging, since
+duce a simple Transformer-based approach that avoids           résumés are unusually long compared to typical Infor-
+the utilization of CRF. This consists of a pre-trained BERT    mation Extraction tasks, and the set of labels for entities
+encoder, which is fine-tuned, followed by a linear clas-       is also bigger. But the advantage is the improvement of
+sification layer applied to the representation of each to-     efficiency in terms of execution time and memory usage,
+ken [7]. We refer interested readers to the surveys by         and the simplification of the engineering effort since only
+one model needs to be trained, deployed, and maintained. Table 1
+   Our work is also the first one to study résumé pars- The number of résumés and the average number of lines and
+ing in seven languages, with large corpora of résumés tokens per résumé for each language corpus.
+selected from many different industry sectors, and using        Corpus      Résumés Lines Tokens
+high-quality manual annotations for both the line and           English        1196       73.3    834.1
+token tasks.                                                    French         1044       54.4    539.1
+                                                                       Chinese           1023       50.6      664.8
+                                                                       Spanish            846       68.6      667.4
+3. Task Description                                                    German             738       80.5      608.6
+                                                                       Portuguese         628       73.1      773.6
+We cast résumé parsing as a hierarchical sequence la-                  Swedish            519       74.5      632.0
+beling problem, with two levels: the line-level and the
+token-level. These two tasks can be tackled either se-
+quentially or in parallel.
+   For the first, we view the résumé as a sequence of              Since this effort is aimed at building a real-world appli-
+lines and infer the per-line labels that belong to different    cation, annotation quality is highly important. For that
+section and group types. This is a generalization of the        purpose, we implemented a custom web-based annota-
+task definition used in previous work, where the label          tion tool that allows the user to annotate section and
+(class) for each line is inferred independent of information    group labels for each line of a résumé, and to annotate
+about the text or the predicted labels of other lines. We       entity labels for each arbitrary span of characters.
+assume that section and group boundaries are always                We developed the annotation guidelines by starting
+placed at the end of a line, which is the case in all the       with a rough definition for each label and performing
+résumés we came across during this project. The label           exploratory annotations on a small set of English résumés
+set for this part of the task includes a total of 18 sections   —a mini-corpus that we later used for onboarding the
+and groups, which are listed in Appendix A.1.                   annotators. The guidelines were then iteratively refined
+   For the second level, we view the résumé as a long           for the whole duration of the project, achieving a stable
+sequence of tokens that includes all the tokens from every      and rigorous version at the end. In Appendix A we define
+line concatenated together. We infer the per-token labels       the section, group, and entity objectives covered in our
+that correspond to the different entities. The label set        corpora, and we provide a screenshot of the annotation
+for this part of the task includes 17 entities, which are in    tool user interface for reference.
+turn listed in Appendix A.2.                                       Each language corpus was managed as an independent
+   The scope of this paper revolves around the extraction       annotation project. We recruited 2 or 3 annotators, who
+task and therefore we do not focus on the conversion of         are native speakers of the target language and without
+the original résumé (e.g. a docx or pdf file) into plain text   specifically seeking domain expertise, through an online
+format. Rather, the systems studied in this work assume         freelance marketplace. The annotators did not communi-
+textual input.                                                  cate with each other during the process, maintaining the
+                                                                independence of the multiple annotations. Before start-
+                                                                ing the annotations on the target corpus, we asked each
+4. Corpora                                                      annotator to carefully read the guidelines, and annotate
+                                                                the onboarding English mini-corpus. After reviewing
+We built résumé parsing corpora in English, French, Chi-
+                                                                and providing feedback, the annotator was instructed to
+nese, Spanish, German, Portuguese, and Swedish. Some
+                                                                annotate all the résumés in the target corpus.
+statistics on the corpora are reported in Table 1. For each
+                                                                   The estimated inter-annotator agreement (IAA) for
+of these languages, résumés were randomly sampled from
+                                                                the corpus in each language, computed as suggested by
+public job boards, covering diverse locations and indus-
+                                                                Brandsen et al. (2020) [13] in terms of 𝐹1 , ranges from
+tries. For all but Chinese, we controlled the sampling
+                                                                84.23 to 94.35% and the median is 89.07%. Finally, we
+process in order to enforce diversity in locations. For ex-
+                                                                adjudicated the independent annotations in order to ob-
+ample, although the English corpus is biased toward the
+                                                                tain the gold standard annotations. This process involved
+USA, there is a fraction of résumés from other English-
+                                                                resolving any conflicting decisions made by individual
+speaking countries including the UK, Ireland, Australia,
+                                                                annotators through the majority voting method. In cases
+New Zealand, South Africa, and India. Although we did
+                                                                where a majority decision was not attainable, the adju-
+not control for industry variability, we observe a high
+                                                                dicator was instructed to review the decisions of each
+level of diversity in the selected collections. We then
+                                                                annotator and apply their own criteria to arrive at a final
+used third-party software to convert into plain text the
+                                                                decision.
+original files, which came in varied formats such as pdf,
+doc, and docx.
+                               Token-​level       Token-​level       Line-​level           Line-​level     Line-​level
+                             Initial Features   Representations   Representations       Representations      Labels
+
+            Text Sequence     Embeddings or                          Line Repr.                                              Line-​level
+                                                     Bi-​RNN                                Bi-​RNN          Dense+CRF
+                 Input         Transformer                           Aggregator                                             Predictions
+
+
+
+
+                                                 (a) Single-task variant for sequence labeling on lines.
+
+                              Token-​level        Token-​level     Token-​level
+                            Initial Features    Representations      Labels
+
+           Text Sequence     Embeddings or                                               Token-​level
+                                                    Bi-​RNN          Dense+CRF
+                Input         Transformer                                                Predictions
+
+
+
+
+                                                (b) Single-task variant for sequence labeling on tokens.
+
+                              Token-​level        Token-​level       Line-​level           Line-​level      Line-​level
+                            Initial Features    Representations   Representations       Representations       Labels
+
+           Text Sequence     Embeddings or                           Line Repr.                                              Line-​level
+                                                     Bi-​RNN                                Bi-​RNN          Dense+CRF
+                Input         Transformer                            Aggregator                                             Predictions
+
+
+
+                                                                                                            Token-​level    Token-​level
+                                                                                                          Representations     Labels
+
+                                                                                                                                           Token-​level
+                                                                                                             Concatenate      Dense+CRF
+                                                                                                                                           Predictions
+
+
+
+                                         (c) Multi-task variant for sequence labeling on both lines and tokens.
+Figure 1: Model variants studied in this work. Blue architecture blocks denote initial features (which are pre-trained, and held
+fixed during our experiments), while yellow and red blocks denote layers that output a sequence of elements for each token or
+line.
+
+
+
+5. Model Architecture and                                                         each line are concatenated to obtain the input sequence
+                                                                                  for the BiRNN+CRF architecture. This is visually de-
+   Training                                                                       scribed in Figure 2. Preliminary experiments, which are
+The models we use in this work are based on the                                   not presented here because of space constraints, showed
+BiRNN+CRF architecture. Initial features are first ex-                            that avoiding the BiRNN component for this last archi-
+tracted for each token, then combined through bidirec-                            tecture, i.e. applying CRF directly on the output of the
+tional recurrent layers, and finally passed through a CRF                         Transformer-based features, obtains markedly worse re-
+layer to predict the labels. Unless specified otherwise,                          sults. This is because the two layers capture complemen-
+the input to the model is the entire résumé text after ap-                        tary aspects of the context: the Transformer encodes
+plying tokenization. We study two design-decisions: (1)                           tokens by exclusively considering the context of the cur-
+the choice for initial features, and (2) separate models for                      rent line, while the BiRNN layer on top contextualizes
+predicting line and token labels vs. a multi-task model                           across every line. Because of the typical length of a ré-
+that predicts both jointly.                                                       sumé in terms of tokens, we did not explore encoding
+Initial features. We explore two alternatives:                                    the whole résumé at once with the Transformer encoders
+                                                                                  used in this work.
+   (a) A combination of FastText [14] word embeddings                             Single-task vs. Multi-task. We experiment with:
+       and handcrafted features, which are detailed in
+       Appendix B.                                                                   (a) Single-task models that perform either line-level
+                                                                                         sequence labeling (sections and groups) or token-
+   (b) Token representations obtained from the encoder                                   level sequence labeling (entities).
+       component of a pre-trained T5 [15] model (or an
+       mT5 [16], depending on the language) without                                  (b) Multi-task models that predict labels for both line-
+       fine-tuning.                                                                      level and token-level tasks simultaneously.
+    The T5 models are based on the Transformer [17] ar-                Figure 1 illustrates the model variants. The architec-
+chitecture. For this second case, each line is encoded ture shown in Figure 1a is a single-task model for line-
+individually2 , and then the token representations for level objectives (sections and groups). This architecture
+2
+  Note that résumés are long text sequences, usually longer than 512 takes as input the complete sequence of tokens in the
+  tokens (see Table 1).                                              résumé and predicts one label for each line. We train
+                                ...                       ...                     ...                           ...
+                                                                                                                              6. Experiments
+                                                                                                                              We next describe the results of our experiments using the
+      Bi-​RNN
+                                                                                                ...
+   (over line repr.)
+
+
+
+
+                                                                                                                              corpora of Section 4. The main results are summarized in
+      Line
+                                                                                                                              Table 2. For each language, we use 90% of the documents
+                                 Concat
+
+
+
+
+                                                          Concat
+
+
+
+
+                                                                                  Concat
+
+
+
+
+                                                                                                                Concat
+ Representation
+   Aggregator
+                                                                                                                              for training and report the micro-average 𝐹1 scores (for
+      Bi-​RNN                                                                                   ...
+                                                                                                                              the positive labels only) on the held-out 10%3 . The re-
+  (over token repr.)
+                                                                                                                              sults compare the two model architectures discussed in
+  Token-​level
+   Features
+                            Transformer             Transformer               Transf.             ...     Transf.             Section 5: Single-task and Multi-task, and for each archi-
+    Token IDs          x1        x2       x3   x4    x5            x6   x7   x8            x9     ...   x T-1            xT
+                                                                                                                              tecture, the two alternatives for initial features: FastText
+                                                                                                                              and Transformer-based T5.
+                              Line 1                  Line 2                  Line 3                      Line L
+                                                                                                                                 The 𝐹1 scores for the token sequence labeling task
+Figure 2: Detail of the aggregation of token-level representa-                                                                (predicting entities) are reported in Table 2a. Those in-
+tions into line-level representations (blocks in red), exemplified                                                            clude the results for the two single-task models that act
+with a variant using Transformer-based initial features. The                                                                  only on the token-level task, as well as the two multi-task
+BiRNN that contextualizes initial token-level features across                                                                 models. The 𝐹1 scores for the line sequence labeling task
+every line (blocks in yellow) is needed because a typical ré-
+                                                                                                                              (sections and groups) are shown in Table 2b, again for
+sumé does not fit in the maximum input length of the typical
+Transformer models.                                                                                                           the two single-task models that act only on the line-level
+                                                                                                                              task, and the two multi-task models4 .
+                                                                                                                                 We make some observations. Comparing row 1 with
+                                                                                                                              row 3, and also row 2 with row 4, we see that using
+this type of model using only the supervision from the                                                                        Transformer-based embeddings yields an improvement
+line sequence labeling task. As the diagram shows, a                                                                          of 2.5% in the goals 𝐹1 on English, and a smaller improve-
+sequence of token representations is transformed into                                                                         ment on French, Spanish, Chinese, and Portuguese, but
+a sequence of line representations, such that the output                                                                      is worse on German and Swedish5 . FastText initial fea-
+is expressed in terms of lines, using a pooling operation                                                                     tures, on the other hand, perform as well or better than
+inspired by Akbik et al. (2018) [6]. In detail, consider the                                                                  Transformer-based features in the line-level task. It is
+input résumé as a long sequence X = (x1 , x2 , . . . , x𝑇 )                                                                   important to consider, though, that the improved error
+of 𝑇 tokens, partitioned in 𝐿 lines. Each line 𝑗 is a subse-                                                                  rate of the Transformer-based model comes at a higher
+quence of tokens, starting at x𝑎𝑗 and ending at x𝑏𝑗 . After                                                                   computational cost during inference. This consideration
+extracting the initial features for each token, and feeding                                                                   is especially important when the model is deployed in
+these into the token-wise BiRNN layer, we obtain a se-                                                                        a high-load commercial application where latency is a
+quence of token representations H = (h1 , h2 , . . . , h𝑇 ),                                                                  crucial factor.
+each consisting of a forward and backward component,                                                                             A second important observation is that the multi-task
+        → ←
+        −      −
+h𝑖 = h 𝑖 ⊕ h 𝑖 . We then compute the representation for                                                                       models generally outperform their single-task counter-
+each line 𝑗 by concatenating the forward component of                                                                         parts for the token sequence labeling task. Additionally,
+the last token with the backward component of the first                                                                       the multi-task model has a significant advantage in a
+                −
+                →       ←−
+token: r𝑗 = h 𝑏𝑗 ⊕ h 𝑎𝑗 . The result is a sequence of                                                                         commercial setting. From an operational perspective, the
+line representations R = (r1 , r2 , . . . , r𝐿 ), which is in                                                                 training, testing, integration, and maintenance of a single
+turn processed by another BiRNN layer. This aggregation                                                                       model is simpler and cheaper than for two models.
+mechanism is depicted in Figure 2.
+    Figure 1b, on the other hand, shows the single-task                                                                       Section-specific Models
+model for token-level objectives (entities). This second
+architecture is trained using supervision from the token-                                                                     The simplification of model development and mainte-
+level labels only.                                                                                                            nance is even more significant when we contrast the
+    Finally, a multi-task architecture for predicting both                                                                    unified multi-task model described above with the typi-
+line and token objectives jointly is presented in Figure 1c.                                                                  cal two-stage approach for résumé parsing [1, 2, 3]. The
+It is trained with both supervision signals simultaneously.                                                                   latter requires training and maintaining several models:
+For this multi-task architecture, the token-level CRF re-                                                                     one for the initial line segmentation task, and then one
+ceives as input the concatenation of: (i) the representation                                                                  3
+                                                                                                                                Due to the relatively small size of the corpora, we opted against
+of the target token and (ii) the line-level representation                                                                      using a three-way split involving training, validation, and test sets.
+of the line in which the token occurs. All the models are                                                                     4
+                                                                                                                                Row 2 of both sub-tables evaluates the same underlying model (but
+implemented using TensorFlow [18].                                                                                              for different tasks), and similarly for row 4
+                                                                                                                              5
+                                                                                                                                Swedish is an outlier, where the Transformer-based models are
+                                                                                                                                markedly less accurate. This might be due to the small size of
+                                                                                                                                Swedish data used for pre-training mT5.
+Table 2
+Performance of the model variants for résumé parsing in seven languages, expressed as micro-average 𝐹1 score in percentage
+points for the positive labels in the two hierarchical levels of the sequence labeling task: token and lines objectives. For each
+variant, we report the average of three independent replications using different random seeds. (The single-task model for
+tokens using FastText features is equivalent to the one proposed by Pinzon et al. (2020) [12].)
+  Model                              English      French     Chinese        Spanish     German        Portuguese    Swedish
+  FastText features
+   Single-task (only tokens)           88.24       86.65        92.30         88.93       86.97         89.14          89.07
+   Multi-task (lines and tokens)       89.03       86.90        92.66         88.77       87.43         89.14          89.14
+  Transformer features
+   Single-task (only tokens)           90.78       88.37        92.35         89.66       85.81         89.49          80.98
+   Multi-task (lines and tokens)       90.94       88.65        92.61         90.24       86.13         90.05          81.15
+                                   (a) Results for the token sequence labeling task (entities).
+
+  Model                              English      French     Chinese        Spanish     German        Portuguese    Swedish
+  FastText features
+   Single-task (only lines)            92.26       94.47        91.42         94.30       92.47         91.61          82.60
+   Multi-task (lines and tokens)       92.24       94.30        91.54         93.75       91.55         90.58          83.14
+  Transformer features
+   Single-task (only lines)            90.95       84.99        85.76         81.32       87.09         89.02          58.37
+   Multi-task (lines and tokens)       92.62       92.21        89.95         92.11       87.02         90.96          90.38
+                             (b) Results for the line sequence labeling task (sections and groups).
+
+
+for entity extraction within each specific section type           presented in Table 2b. The aim is to provide the prac-
+(e.g. one single-task model for the entities related to con-      titioner with a quantifiable assessment of the trade-off
+tact information, another single-task model for entities          between engineering simplicity and task accuracy.
+related to work experience, etc). By contrast, the unified
+multi-task model we proposed is used to label all the             Analysis and Details on Deployment
+entities across the whole résumé at once, regardless of
+the section type. This simplification, however, comes at a        The results already suggest that the Transformer-based
+cost of increased error rate since a section-specific model       initial features perform generally better for the token-
+has to decide among a much smaller set of labels, and             level sequence labeling task. Furthermore, they do not
+receives a shorter text sequence as input.                        need language-specific handcrafted features, so they can
+   In this part, we attempt to quantify such degradation.         be readily applied to new languages. On the other hand,
+We train section-specific models, i.e. individual models,         the alternative set of initial features (the combination
+for the entities for three of the section types: contact in-      of word embeddings and handcrafted features) performs
+formation, work experience, and education. Each is trained        better in the line sequence labeling task for detecting
+and evaluated only on the corresponding segment of the            section and group labels.
+résumés. Segmentation is performed using the gold stan-              However, in terms of efficiency, our experiments re-
+dard annotations for sections, in order to focus our mea-         veal that using word embedding initial features leads
+surements on the token-level task. In Table 3, we report          to a considerable improvement in time-efficiency dur-
+the micro-average 𝐹1 scores grouped by the relevant               ing inference, when compared to the Transformer-based
+sections, comparing the performance of each section-              features. The inference time for the multi-task model
+specific model to the proposed unified, multi-task model.         was measured under both feature sets. On a bare-metal
+Results are reported for English, French, and Chinese.            server with a single GPU6 , we observed a speedup of 7
+   We show a loss in 𝐹1 ranging from 1% to 5% depending           of the FastText models compared to Transformer-based
+on the section and language. Since the section-specific           features. Furthermore, when utilizing CPU-only hard-
+models benefit from the gold standard segmentation of             ware7 , the speedup increased substantially to 90. As an
+sections, the results should be considered as an upper            example, we note that the multi-task model using Fast-
+bound of the degradation in error rate. A real-world sys-         Text initial features, deployed on CPU-only servers via
+tem implemented according to the two-stage approach               6
+                                                                      NVIDIA Tesla T4 and Intel® Xeon® Platinum 8259CL CPU @
+should expect a compound error carried from the first                 2.50GHz.
+stage, e.g. the error observed for the Single-task models         7
+                                                                      Intel® Xeon® CPU E5-2630 v2 @ 2.60GHz
+Table 3
+Comparison between the multi-task joint model and the single-task section-specific models. The latter uses as input the oracle
+segmentation of the résumé. Results are in micro-average 𝐹1 scores for the positive labels, aggregated by entity type of each
+section: contact information (Cont), work experience (Work), and education (Edu). In each case, the average result of three
+independent replications using different random seeds is reported.
+                                                  English                           French                         Chinese
+     Model
+                                          Cont.    Work Edu.                Cont.    Work Edu.             Cont.    Work Edu.
+     FastText features
+      Multi-task (lines and tokens)       93.43    88.12   83.35            96.29     83.96    85.95       97.35    89.93     93.33
+      Section-specific (only tokens)      95.79    90.62   88.33            95.90     86.30    88.77       98.31    92.21     94.79
+     Transformer features
+      Multi-task (lines and tokens)       95.44    90.32   86.30            95.83     86.98    90.06       95.92    89.36     94.15
+      Section-specific (only tokens)      94.19    91.55   88.49            94.77     86.22    90.50       96.15    92.64     95.33
+
+
+TensorFlow Serving [19], yields a latency of 450 ms per            showing the importance of the BiRNN for this task.
+résumé without batch processing.                                      The third group involves variants that also apply Trans-
+                                                                   formers to each individual line, but this time we allow
+Ablations and Comparison with Previous Work                        for the Transformer encoder to be fine-tuned with the
+                                                                   task supervision. In this case, we do not employ a BiRNN
+Table 4 presents an ablation study of the proposed archi-          for contextualizing token representations across lines
+tectures in order to empirically support our architectural         because this would require a much more challenging op-
+design choices. Furthermore, some of the ablated variants          timization procedure8 and thus each line is processed
+are re-implementations of systems proposed in previous             independently. Variant 8 involves a BERT encoder (being
+work and thus act as baselines for the experiments pre-            fine-tuned) that computes representations for each token
+sented above in this section.                                      in the line, and uses a CRF layer to predict their labels.
+   The first group involves variants that use, as initial fea-     When compared to our proposed model (variant 4), we
+tures, the combination of FastText word embeddings and             observe a significant drop in performance, suggesting
+handcrafted features. Variant 1 is the multi-task model            that the contextualization across different lines in the
+presented in Table 2a. The first ablation, variant 2, in-          résumé is the critical factor for the performance of the
+volves replacing the top-wise CRF layer with a Softmax             system. Interestingly, when variant 8 is compared to vari-
+layer. Both variants have comparable performance, with             ant 7 —identical, except for fine-tuning— we do see an
+a small degradation when Softmax is used. The next abla-           improvement in performance, suggesting that without
+tion, variant 3, removes the BiRNN layer and thus makes            inter-line contextualization, fine-tuning is indeed helpful.
+the CRF predict the token labels using the initial features           Variant 9 is similar to the previous variant but re-
+directly. This is a re-implementation of the system pro-           places the CRF layer with Softmax. This model is a
+posed by Tosik et al. (2015) [1], although they did not            re-implementation of the NER system presented by De-
+share their handcrafted features (and therefore we use             vlin et al. (2019) [7] and it is also equivalent to the system
+those described in Appendix B). This other ablated vari-           used for résumé parsing by Barducci et al. (2022) [3].
+ant has a substantial degradation in performance with              We can observe that the performance is similar to the
+respect to our proposed model, suggesting that the role            previous one (although CRF seems to achieve slightly
+played by the BiRNN layer is critical.                             better results). Lastly, variant 10 is included as a con-
+   The second group involves variants that apply frozen            trol, in which we fine-tune the encoder component of T5
+Transformers to each line individually, and then con-              and predict labels using a Softmax on top of the Trans-
+catenate every line to obtain the initial features (this is        former representations for each token. Again, T5 pro-
+visually described in Figure 2). Variant 4 is the multi-task       vides slightly better results with respect to the equivalent
+model presented in Table 2a. The first ablation, vari-             BERT variant.
+ant 5, involves replacing the T5 (or mT5) encoder with                In summary, the ablation experiments suggest that the
+a BERT (or mBERT) encoder [7]. We observe an appre-                BiRNN layer, which contextualizes the token representa-
+ciable degradation in performance, suggesting that the             tions across the entire résumé, has a significant impact
+pre-trained T5 family of models produces representations           on the performance. The CRF helps to further improve
+that are more useful for our task. Variant 6 and 7 use             the performance but in a smaller amount. The variants
+T5 and BERT, respectively, but omit the recurrent layer.
+Both result in a significant degradation of performance            8
+                                                                       A naïve implementation for this procedure would require keeping
+with respect to the models including the BiRNN, again                  in memory as many copies of the Transformer as lines in the target
+                                                                       résumé.
+Table 4                                                           The ablation experiments suggest that the BiRNN layer
+Ablation study. Variants are compared in terms of the micro-      contextualizing across the résumé is critical for perfor-
+average 𝐹1 obtained for the token sequence labeling task.         mance, and that the CRF component further provides a
+Variants 1 and 4 represent the models discussed in the previous   smaller improvement.
+part of this section. Other model variants depart from either        Potential directions for future research include the fol-
+one of these by changing one aspect at a time. In particular,     lowing: using character-based initial features [5, 6] for
+variant 3 re-implements the system of Tosik et al. (2015) [1],
+                                                                  the FastText variants, as they can complement word em-
+and variant 9 is equivalent to the architecture proposed by
+Devlin et al. (2019) [7] for other sequence labeling tasks. IF    beddings by incorporating information from the surface
+denotes initial features. Each result is an average of three      form of the text and may even offer the opportunity to
+independent replications.                                         gradually replace handcrafted features; domain-adapting
+                                                                  the Transformer representations with unannotated ré-
+  Model variant               English      French   Chinese
+                                                                  sumés, considering the reported effectiveness of this tech-
+  FastText initial features
+  1 IF+BiRNN+CRF               89.03        86.90    92.66
+                                                                  nique in enhancing downstream task performance [20];
+  2 IF+BiRNN+Softmax           88.86        86.53    92.67        and building multilingual models to improve sample effi-
+  3 IF+CRF [1]                 65.89        64.68    67.53        ciency for low-resource languages. Furthermore, alter-
+                                                                  native Transformer architectures designed specifically
+  Transformer initial features
+  (frozen)
+                                                                  for long input sequences [21, 22] could be used in order
+  4 T5+BiRNN+CRF               90.94        88.65    92.61        to encode the entire résumé in a single pass, while also
+  5 BERT+BiRNN+CRF             88.91        86.34    91.79        enabling the possibility to fine-tune the encoder.
+  6 T5+CRF                     78.65        75.40    76.91
+  7 BERT+CRF                   74.70        73.53    81.51
+                                                                  Limitations
+  Transformer initial features, linewise
+  (fine-tuned)                                                    As discussed in Section 4, despite our best efforts to cover
+  8 BERT+CRF                   83.55        85.60    86.36
+                                                                  as many locations, industries, and seniority levels, it is
+  9 BERT+Softmax [7, 3]        83.13        85.55    85.95
+                                                                  not feasible for résumé parsing corpora with sizes of up
+  10 T5+Softmax                84.18        85.61    86.58
+                                                                  to 1200 résumés to actually contain samples from every
+                                                                  subgroup of the population under study. Therefore, we
+                                                                  would like to highlight that the findings presented in this
+that allow for fine-tuning the Transformer component
+                                                                  work apply specifically to résumés that are similar to
+outperform their frozen-Transformer equivalents, but
+                                                                  those included in the corpora, and may not generalize
+they are in turn outperformed by our proposed solutions
+                                                                  with the same level of accuracy to other résumés be-
+(variants 1 and 4).
+                                                                  longing to combinations of location, industry, and work
+                                                                  experience that were not seen by the model during train-
+7. Conclusion                                                     ing.
+
+Résumé parsing is an important task for digitalized re-
+cruitment processes, and the accuracy of the parsing step         Ethics Statement
+affects downstream recommender systems significantly.
+                                                                  The system described in this work is intended for pars-
+   In this work, we study résumé parsing extensively
+                                                                  ing résumés of individuals from different backgrounds,
+in seven languages. We formulated it as a sequence
+                                                                  located around the globe. Considering the importance
+labeling problem in two levels (lines and tokens), and
+                                                                  of inclusivity in this context, we made a great effort to
+studied several variants of a unified model that solves
+                                                                  cover the diversity of the use of language in our cor-
+both tasks. We also described the process for develop-
+                                                                  pora with the objective in mind. This helps us to provide
+ing high-quality annotated corpora in seven languages.
+                                                                  high-quality résumé parsing for individuals from various
+We showed through experimental results that the pro-
+                                                                  industries and locations.
+posed models can perform this task effectively despite
+                                                                     Furthermore, the data used for training and evaluating
+the challenges of substantially long input text sequences
+                                                                  our models consist of résumés that contain sensitive infor-
+and a large number of labels. We observed that the joint
+                                                                  mation from real-world individuals. We have taken the
+model is more convenient than the typical two-stage so-
+                                                                  necessary privacy and security measures for protecting
+lution in terms of resource efficiency and model life-cycle
+                                                                  this information throughout every step of this project.
+maintainability, and also found that in some cases the
+joint model yields better performance. We provided a
+trade-off analysis of the proposed variants and described
+challenges for deployment in production environments.
+References                                                      Fe, New Mexico, USA, 2018, pp. 2145–2158. URL:
+                                                                https://aclanthology.org/C18-1182.
+[1] M. Tosik, C. Lygteskov Hansen, G. Goossen, M. Ro-       [9] J. Li, A. Sun, J. Han, C. Li, A survey on deep learning
+    taru, Word embeddings vs word types for sequence            for named entity recognition, IEEE Transactions on
+    labeling: the curious case of CV parsing, in: Pro-          Knowledge and Data Engineering 34 (2022) 50–70.
+    ceedings of the 1st Workshop on Vector Space Mod-           doi:10.1109/TKDE.2020.2981314.
+    eling for Natural Language Processing, Association     [10] C. H. Ayishathahira, C. Sreejith, C. Raseek, Com-
+    for Computational Linguistics, Denver, Colorado,            bination of neural networks and conditional ran-
+    2015, pp. 123–128. URL: https://aclanthology.org/           dom fields for efficient resume parsing, in: 2018
+    W15-1517. doi:10.3115/v1/W15-1517.                          International CET Conference on Control, Commu-
+[2] S. Zu, X. Wang, S. Darren, Resume information               nication, and Computing (IC4), 2018, pp. 388–393.
+    extraction with a novel text block segmentation             doi:10.1109/CETIC4.2018.8530883.
+    algorithm, Linguistics 8 (2019) 29–48. doi:10.5121/    [11] H. Sajid, J. Kanwal, S. U. R. Bhatti, S. A. Qureshi,
+    ijnlc.2019.8503.                                            A. Basharat, S. Hussain, K. U. Khan, Resume parsing
+[3] A. Barducci, S. Iannaccone, V. La Gatta, V. Moscato,        framework for e-recruitment, in: 2022 16th Interna-
+    G. Sperlì, S. Zavota,       An end-to-end frame-            tional Conference on Ubiquitous Information Man-
+    work for information extraction from italian re-            agement and Communication (IMCOM), 2022, pp.
+    sumes, Expert Systems with Applications 210                 1–8. doi:10.1109/IMCOM53663.2022.9721762.
+    (2022) 118487. doi:https://doi.org/10.1016/j.          [12] J. F. Pinzon, S. Krainikovsky, R. Samarev, Limita-
+    eswa.2022.118487.                                           tions of neural networks-based ner for resume data
+[4] Z. Huang, W. Xu, K. Yu, Bidirectional lstm-crf              extraction, Procesamiento del Lenguaje Natural 65
+    models for sequence tagging, 2015. URL: https:              (2020) 53–58. URL: http://journal.sepln.org/sepln/
+    //arxiv.org/abs/1508.01991. doi:10.48550/ARXIV.             ojs/ojs/index.php/pln/article/view/6276.
+    1508.01991.                                            [13] A. Brandsen, S. Verberne, M. Wansleeben, K. Lam-
+[5] G. Lample, M. Ballesteros, S. Subramanian,                  bers, Creating a dataset for named entity recogni-
+    K. Kawakami, C. Dyer, Neural architectures for              tion in the archaeology domain, in: Proceedings
+    named entity recognition, in: Proceedings of the            of the Twelfth Language Resources and Evaluation
+    2016 Conference of the North American Chapter               Conference, European Language Resources Associ-
+    of the Association for Computational Linguistics:           ation, Marseille, France, 2020, pp. 4573–4577. URL:
+    Human Language Technologies, Association for                https://aclanthology.org/2020.lrec-1.562.
+    Computational Linguistics, San Diego, California,      [14] P. Bojanowski, E. Grave, A. Joulin, T. Mikolov,
+    2016, pp. 260–270. URL: https://aclanthology.org/           Enriching word vectors with subword informa-
+    N16-1030. doi:10.18653/v1/N16-1030.                         tion, Transactions of the Association for Compu-
+[6] A. Akbik, D. Blythe, R. Vollgraf, Contextual string         tational Linguistics 5 (2017) 135–146. URL: https:
+    embeddings for sequence labeling, in: Proceed-              //aclanthology.org/Q17-1010. doi:10.1162/tacl_
+    ings of the 27th International Conference on Com-           a_00051.
+    putational Linguistics, Association for Computa-       [15] C. Raffel, N. Shazeer, A. Roberts, K. Lee, S. Narang,
+    tional Linguistics, Santa Fe, New Mexico, USA,              M. Matena, Y. Zhou, W. Li, P. J. Liu, Exploring the
+    2018, pp. 1638–1649. URL: https://aclanthology.org/         limits of transfer learning with a unified text-to-
+    C18-1139.                                                   text transformer, Journal of Machine Learning Re-
+[7] J. Devlin, M.-W. Chang, K. Lee, K. Toutanova, BERT:         search 21 (2020) 1–67. URL: http://jmlr.org/papers/
+    Pre-training of deep bidirectional transformers for         v21/20-074.html.
+    language understanding, in: Proceedings of the         [16] L. Xue, N. Constant, A. Roberts, M. Kale, R. Al-
+    2019 Conference of the North American Chap-                 Rfou, A. Siddhant, A. Barua, C. Raffel, mT5:
+    ter of the Association for Computational Linguis-           A massively multilingual pre-trained text-to-text
+    tics: Human Language Technologies, Volume 1                 transformer, in: Proceedings of the 2021 Con-
+    (Long and Short Papers), Association for Com-               ference of the North American Chapter of the
+    putational Linguistics, Minneapolis, Minnesota,             Association for Computational Linguistics: Hu-
+    2019, pp. 4171–4186. URL: https://aclanthology.org/         man Language Technologies, Association for Com-
+    N19-1423. doi:10.18653/v1/N19-1423.                         putational Linguistics, Online, 2021, pp. 483–498.
+[8] V. Yadav, S. Bethard, A survey on recent ad-                URL: https://aclanthology.org/2021.naacl-main.41.
+    vances in named entity recognition from deep learn-         doi:10.18653/v1/2021.naacl-main.41.
+    ing models, in: Proceedings of the 27th Interna-       [17] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit,
+    tional Conference on Computational Linguistics,             L. Jones, A. N. Gomez, L. u. Kaiser, I. Polosukhin,
+    Association for Computational Linguistics, Santa            Attention is all you need, in: I. Guyon, U. V.
+     Luxburg, S. Bengio, H. Wallach, R. Fergus,              They were introduced to the different types of informa-
+     S. Vishwanathan, R. Garnett (Eds.), Advances            tion they would be annotating: line annotations include
+     in Neural Information Processing Systems,               sections and groups, and text annotations (allowing for
+     volume 30, Curran Associates, Inc., 2017. URL:          any span of characters in the text) include entities.
+     https://proceedings.neurips.cc/paper/2017/file/            The description for every type of annotation label is
+     3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf.             included below.
+[18] M. Abadi, P. Barham, J. Chen, Z. Chen, A. Davis,
+     J. Dean, M. Devin, S. Ghemawat, G. Irving, M. Is-       A.1. Labels for Lines
+     ard, M. Kudlur, J. Levenberg, R. Monga, S. Moore,
+     D. G. Murray, B. Steiner, P. Tucker, V. Vasudevan,      The sequence labeling task at the line-level is intended
+     P. Warden, M. Wicke, Y. Yu, X. Zheng, Tensor-           to recognize sections and groups within certain sections.
+     flow: A system for large-scale machine learning,        The label set includes a total of 18 different labels.
+     in: 12th USENIX Symposium on Operating Sys-
+     tems Design and Implementation (OSDI 16), 2016,         A.1.1. Sections
+     pp. 265–283. URL: https://www.usenix.org/system/
+     files/conference/osdi16/osdi16-abadi.pdf.               We allow the annotators to label lines into the following
+[19] C. Olston, N. Fiedel, K. Gorovoy, J. Harmsen,           sections:
+     L. Lao, F. Li, V. Rajashekhar, S. Ramesh, J. Soyke,            Contact Information Contact and personal information
+     Tensorflow-serving: Flexible, high-performance                          about the candidate.
+
+     ml serving, 2017. URL: https://arxiv.org/abs/1712.             Work Experience Information about the candidate’s em-
+                                                                           ployment experience.
+     06139. doi:10.48550/ARXIV.1712.06139.
+                                                                    Education Information about the candidate’s formal educa-
+[20] S. Gururangan, A. Marasović, S. Swayamdipta,                           tion.
+     K. Lo, I. Beltagy, D. Downey, N. A. Smith, Don’t               Internship Information about the candidate’s internship ex-
+     stop pretraining: Adapt language models to do-                          perience.
+
+     mains and tasks, in: Proceedings of the 58th Annual            Skills Information about the candidate’s work-related abili-
+                                                                             ties and qualifications.
+     Meeting of the Association for Computational Lin-
+                                                                    Languages A description of the language proficiency of the
+     guistics, Association for Computational Linguis-                      candidate.
+     tics, Online, 2020, pp. 8342–8360. URL: https://               Summary Brief statement intended to display a candidate’s
+     aclanthology.org/2020.acl-main.740. doi:10.18653/                    most compelling abilities and attributes.
+
+     v1/2020.acl-main.740.                                          Objective Candidate’s work-related goals, usually written
+                                                                            in prose. It emphasizes what the person is looking
+[21] Z. Dai, Z. Yang, Y. Yang, J. Carbonell, Q. Le,                         for from a job or company.
+     R. Salakhutdinov, Transformer-XL: Attentive lan-               Achievements It includes content of importance under ti-
+     guage models beyond a fixed-length context, in:                       tles like Honors, Awards, Accomplishments, Publi-
+                                                                           cations, Licenses and Certifications, etc.
+     Proceedings of the 57th Annual Meeting of the As-
+                                                                    References Contact details of individuals who can speak
+     sociation for Computational Linguistics, Associa-                      about the character, academic work or experience,
+     tion for Computational Linguistics, Florence, Italy,                   and extracurricular achievements of the candidate
+
+     2019, pp. 2978–2988. URL: https://aclanthology.org/            Letter Letters embedded in the résumé (frequently cover
+                                                                            letters and reference letters).
+     P19-1285. doi:10.18653/v1/P19-1285.
+[22] D. Hutchins, I. Schlag, Y. Wu, E. Dyer, B. Neyshabur,      For sections, we use IO (inside, outside) format for the
+     Block-recurrent transformers, in: Advances in           labels. This is motivated by the fact that we assume that
+     Neural Information Processing Systems, volume 35,       two consecutive lines of the same type of section belong
+     Curran Associates, Inc., 2022, pp. 33248–33261. URL:    to the same section element.
+     https://openreview.net/pdf?id=uloenYmLCAo.
+                                                             A.1.2. Groups
+                                                          Besides the categories listed above, lines that belong to
+A. Details on the Corpus                                  sections Work Experience, Education, and Internship
+   Annotations                                            can belong to experience groups. Internally, the tool uses
+                                                          the IOB (inside, outside, beginning) format for the groups
+Annotators were provided access to a custom annotation within each section type. Note that, for example in the
+tool that we developed for this task. In Figure 3 we show case of the Education section, the label I-edu denotes a
+the user interface of this tool, with an example résumé line that is part of the Education section but it’s not part
+annotated for sections, groups, and entities.             of any particular group, whereas the label B-edu_group
+   The annotators were asked to detect and highlight spe- denotes a line that lies at the beginning of a group in the
+cific information in résumés written in their language. Education section.
+Figure 3: Screenshot of the user interface of the custom annotation tool, showing the plain-text version of a fictional résumé
+with its corresponding annotations.
+
+
+
+A.2. Labels for Tokens                                                          Company Name of a candidate’s employing organization.
+                                                                                Job title Title that the employer gave to the candidate while
+The sequence labeling task at the token-level is intended                working for the company.
+to extract entities. Entities are annotated on arbitrary          Period Period in which the candidate held the position.
+spans of characters in the résumé text, in order to gener-
+alize the annotations for any possible tokenization. We A.2.3. Education entities
+allow for a total of 17 labels. Although most entities are
+usually found in specific sections, we allow for annotat- These entities are usually found in the groups of the
+ing any entity in any part of the résumé.                  education section.
+                                                                                School name Name of an institution where the candidate
+A.2.1. Contact Information entities                                                     was formally educated.
+                                                                                Degree title he name of the academic program in which a
+The following entities are usually found in the contact                                 student participates or was awarded a degree.
+information section.                                                            Degree Period Period of time in which the candidate at-
+                                                                                        tended the educational organization in fulfillment of
+        Name Candidate’s name.                                                          the degree.
+        Phone number Candidate’s phone number.                                  Major The core academic discipline the candidate had to
+                                                                                       focus on while pursuing their degree.
+        Email Candidate’s email address.
+        St. address Unit information (apartment, floor) and neigh-              GPA Grade, or any other candidate score, presented as a
+                 borhood.                                                             standardized measurement.
+
+        ZipCode An alphanumeric postal code.
+        City The city the candidate lives in.                            A.2.4. Language entities
+        State First-level geopolitical subdivision where the candidate
+                is located.                                              The following entities are usually found in the Languages
+                                                                         section.
+A.2.2. Work Experience and Internship entities                                  Language name The name of a language that the candidate
+                                                                                       claims to be familiar with.
+These entities are usually found in the groups of either
+the work experience or the internship sections.
+B. Detail on the Handcrafted
+   Features
+The non-Transformer models presented in Section 5 em-
+ploy a combination of FastText word embeddings and
+handcrafted features. The complete list and details of
+each handcrafted feature is provided in GitHub because
+of space considerations9 . The final set of features was
+determined based on the empirical results of preliminary
+experiments, which are not included in this study due to
+space constraints. Note that certain features necessitate
+dictionaries of relevant terms to be computed, thereby
+requiring separate dictionaries for each language.
+
+
+
+
+9
+    https://github.com/federetyk/resume-parsing
+

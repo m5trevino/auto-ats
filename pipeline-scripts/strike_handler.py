@@ -104,19 +104,20 @@ def _extract_contact_from_master(master_text: str) -> Dict:
     """Pull name, email, phone, linkedin, github from the master resume."""
     result = {"name": "", "email": "", "phone": "", "linkedin": "", "github": "", "contact_info": ""}
     lines = master_text.splitlines()
+    head = lines[:15]
 
     # Scan first 15 lines for contact info (we need email/linkedin before deriving name)
-    for line in lines[:15]:
+    for line in head:
         emails = re.findall(r"[\w.-]+@[\w.-]+\.\w+", line)
         if emails and not result["email"]:
             result["email"] = emails[0]
         phones = re.findall(r"\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}", line)
         if phones and not result["phone"]:
             result["phone"] = phones[0]
-        linkedins = re.findall(r"linkedin\.com/[^\s|]+", line)
+        linkedins = re.findall(r"linkedin\.com/[^\s|•]+", line)
         if linkedins and not result["linkedin"]:
             result["linkedin"] = linkedins[0]
-        githubs = re.findall(r"github\.com/[^\s|]+", line)
+        githubs = re.findall(r"github\.com/[^\s|•]+", line)
         if githubs and not result["github"]:
             result["github"] = githubs[0]
         if "Location:" in line and not result["contact_info"]:
@@ -124,7 +125,53 @@ def _extract_contact_from_master(master_text: str) -> Dict:
         elif "Contact:" in line and not result["contact_info"]:
             result["contact_info"] = line.replace("Contact:", "").strip()
 
-    # Derive name from email handle if not found in text
+    # A "City, ST [ZIP]" token on a header line with no Location:/Contact: prefix
+    # (e.g. "TURLOCK, CA  •  209-655-5563  •  me@example.com").
+    if not result["contact_info"]:
+        for line in head:
+            m = re.search(r"\b([A-Z][A-Za-z .'-]{1,28}),\s*([A-Z]{2})\b(?:\s+(\d{5}))?", line)
+            if m and not re.search(r"\d{3}[-.\s]?\d{3}[-.\s]?\d{4}", m.group(1)):
+                city = m.group(1).strip()
+                if city.isupper():
+                    city = city.title()
+                loc = f"{city}, {m.group(2)}"
+                if m.group(3):
+                    loc += f" {m.group(3)}"
+                result["contact_info"] = loc
+                break
+
+    # ------------------------------------------------------------------
+    # Explicit name line. Resumes normally lead with the candidate's name.
+    # Prefer a line that looks like a person's name over deriving one from
+    # an email handle (which mangles "mtrevinojr" into "Mtrevinojr").
+    # ------------------------------------------------------------------
+    _SKIP = re.compile(
+        r"(?i)(resume|curriculum|doctrine|manifest|profile|"
+        r"professional summary|core competencies|education|experience|"
+        r"objective|contact|digital|location|phone|email|@|"
+        r"^(?:page|updated|prepared)\b)"
+    )
+    for line in head[:8]:
+        cand = line.strip().lstrip("#").strip()
+        cand = re.sub(r"^[*_>\s]+|[*_\s]+$", "", cand)      # md emphasis
+        if not cand or len(cand) > 60:
+            continue
+        if _SKIP.search(cand):
+            continue
+        if re.search(r"[\d@|•/:]", cand):
+            continue
+        words = cand.split()
+        if not (1 < len(words) <= 5):
+            continue
+        # A person's name is alphabetic words, title/upper case
+        if not all(re.fullmatch(r"[A-Za-z'.-]+", w) for w in words):
+            continue
+        if cand.islower():
+            continue
+        result["name"] = " ".join(w.capitalize() if w.isupper() else w for w in words)
+        break
+
+    # Derive name from email handle only if nothing was found above
     if not result["name"]:
         if result["email"]:
             local = result["email"].split("@")[0]
@@ -168,8 +215,13 @@ def _clean_resume_json(data: Dict, master_text: str) -> Dict:
     def clean_str(s):
         if not isinstance(s, str):
             return s
-        s = re.sub(r"\*\*\s*", "", s)
-        s = re.sub(r"\s*\*\*", "", s)
+        # Strip bold markers WITHOUT consuming adjacent whitespace.
+        # The previous pattern `\*\*\s*` ate the space after closing markers,
+        # fusing "**Automated** repetitive" into "Automatedrepetitive" —
+        # which then lands in the PDF text layer and breaks ATS keyword matching.
+        s = s.replace("**", "")
+        # Collapse only the doubled spaces that inline emphasis removal can leave.
+        s = re.sub(r"[ \t]{2,}", " ", s)
         return s.strip()
 
     def clean_list(items):

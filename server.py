@@ -7,6 +7,7 @@ import glob
 import traceback
 import subprocess
 import re
+import threading
 from datetime import datetime
 import httpx
 from dotenv import load_dotenv
@@ -63,16 +64,24 @@ def get_db():
     return conn
 
 def get_provider_config():
-    """Return merged provider config: provider_config.json overrides .env."""
+    """Return the effective LLM routing config.
+
+    TurnKey is the live path: it resolves its engine from the profile's
+    pipeline.engineUrl and authenticates with ENGINE_KEY. The FreeLLM endpoint
+    below is only the raw-HTTP fallback used when the TurnKey SDK raises.
+    """
     cfg = {
-        "url": os.getenv("FREELLM_URL", "http://localhost:3001/v1"),
-        "api_key": os.getenv("FREELLM_API_KEY", ""),
+        "url": os.getenv("ENGINE_URL") or "http://engine.save-aichats.com:3099",
+        "api_key": "TurnKey (ENGINE_KEY in .env)" if os.getenv("ENGINE_KEY") else "",
         "model": os.getenv("FREELLM_MODEL", "auto"),
     }
     file_cfg = load_json(PROVIDER_FILE, {})
+    # Only let the file override a field when it is explicitly set and not the
+    # stale localhost fallback that predates the TurnKey wiring.
     for k in cfg:
-        if file_cfg.get(k):
-            cfg[k] = file_cfg[k]
+        v = file_cfg.get(k)
+        if v and not (k == "url" and "localhost:3001" in str(v)):
+            cfg[k] = v
     return cfg
 
 def save_provider_config(cfg: dict):
@@ -165,6 +174,67 @@ def list_resumes():
     return jsonify(_list_resume_files())
 
 
+@app.route('/api/profiles')
+def list_profiles():
+    """Resume profiles with a friendly display label.
+
+    Label rule: prefer an explicit name line from the resume text; fall back
+    to the filename. A 'jr' variant is labelled "Matt Jr", the primary "Matt".
+    """
+    out = []
+    for path in _list_resume_files():
+        label = os.path.basename(path).rsplit(".", 1)[0]
+        try:
+            with open(path, "r", encoding="utf-8", errors="ignore") as fh:
+                head = [ln.strip() for ln in fh.read(400).splitlines() if ln.strip()]
+            for ln in head[:4]:
+                cand = ln.lstrip("#*_ ").strip()
+                # Skip decorative/all-caps banner lines like "THE TREVINO DOCTRINE"
+                if (cand and "@" not in cand and not any(c.isdigit() for c in cand)
+                        and 2 <= len(cand.split()) <= 4
+                        and not re.search(r"(?i)resume|doctrine|manifest|profile|summary", cand)):
+                    label = cand.title() if cand.isupper() else cand
+                    break
+        except Exception:
+            pass
+
+        if label.lower() in ("master", "master-resume"):
+            label = "Matthew Trevino"
+
+        lower = path.lower()
+        if "jr" in lower:
+            short = "Matt Jr"
+        elif lower.endswith("master.txt"):
+            short = "Matt"
+        else:
+            short = label.split()[0] if label else "Profile"
+
+        out.append({"path": path, "label": label, "short": short})
+    return jsonify(out)
+
+
+@app.route('/api/cities')
+def list_cities():
+    """Distinct city + job count for the current status filter (feed organizer)."""
+    status_filter = request.args.get('status', 'NEW')
+    conn = get_db()
+    where = ""
+    if status_filter == 'NEW':
+        where = "WHERE (status IS NULL OR status='NEW')"
+    elif status_filter == 'APPROVED':
+        where = "WHERE status IN ('APPROVED','GENERATED','DELIVERED')"
+    elif status_filter == 'DENIED':
+        where = "WHERE status IN ('DENIED','AUTO_DENIED')"
+    elif status_filter == 'DELIVERED':
+        where = "WHERE status='DELIVERED'"
+    rows = conn.execute(
+        f"SELECT COALESCE(NULLIF(TRIM(city),''),'Unknown') AS city, COUNT(*) AS n "
+        f"FROM jobs {where} GROUP BY city ORDER BY n DESC"
+    ).fetchall()
+    conn.close()
+    return jsonify([{"city": r["city"], "count": r["n"]} for r in rows])
+
+
 @app.route('/api/upload_resume', methods=['POST'])
 def upload_resume():
     """Accept a pasted resume text or uploaded file and save it to resumes/."""
@@ -201,10 +271,15 @@ def upload_resume():
 
 @app.route('/api/models')
 def list_models():
-    """Return FreeLLM-compatible model options."""
+    """Return available model options.
+
+    The real routing happens inside TurnKey: the model deck in
+    auto_ats_profiles/auto-ats.json decides which gateway serves each stage.
+    These labels are display-only.
+    """
     return jsonify([
-        {"id": "auto", "note": "FreeLLM Auto"},
-        {"id": "auto:fast", "note": "FreeLLM Auto Fast"},
+        {"id": "auto", "note": "TurnKey Deck (auto-rotate)"},
+        {"id": "auto:fast", "note": "TurnKey Deck (fast)"},
         {"id": "moonshotai/kimi-k2-instruct", "note": "Kimi K2"},
         {"id": "llama-3.3-70b-versatile", "note": "Llama 3.3 70B"},
         {"id": "qwen/qwen3-32b", "note": "Qwen3 32B"},
@@ -214,6 +289,8 @@ def list_models():
 def jobs():
     status_filter = request.args.get('status', 'NEW')
     view_mode = request.args.get('view_mode', 'pending') # 'pending' or 'generated' for GENERATION tab
+    city_filter = (request.args.get('city') or '').strip()
+    sort_by = (request.args.get('sort') or '').strip().lower()
     conn = get_db()
     query = "SELECT id, title, company, city, pay_fmt, date_posted, score, status, raw_json FROM jobs WHERE 1=1"
 
@@ -235,13 +312,20 @@ def jobs():
     elif status_filter == 'BONEYARD':
         query += " AND status = 'BONEYARD'"
 
-    if status_filter == 'GENERATION' and view_mode == 'generated':
+    params = []
+    if city_filter:
+        query += " AND city = ?"
+        params.append(city_filter)
+
+    if sort_by == 'city':
+        query += " ORDER BY city ASC, score DESC"
+    elif status_filter == 'GENERATION' and view_mode == 'generated':
         query += " ORDER BY date_posted DESC" # Newest on top for generated view
     else:
         query += " ORDER BY score DESC, date_posted ASC" # Default order for others
 
     try:
-        rows = conn.execute(query).fetchall()
+        rows = conn.execute(query, params).fetchall()
         out = []
         for r in rows:
             t_dir = get_target_dir(r['id'], r['title'], r['company'])
@@ -346,6 +430,45 @@ def deny():
     update_history('denied')
     return jsonify({"status":"denied"})
 
+
+@app.route('/api/deny_batch', methods=['POST'])
+def deny_batch():
+    """Deny multiple jobs at once.
+
+    Body:
+      {"ids": [...]}           → deny exactly these ids
+      {"all": true, "city": ""} → deny every job in the current feed filter
+    """
+    body = request.json or {}
+    ids = body.get("ids") or []
+    deny_all = bool(body.get("all"))
+    city = (body.get("city") or "").strip()
+
+    conn = get_db()
+    try:
+        if deny_all:
+            query = "UPDATE jobs SET status='DENIED' WHERE (status IS NULL OR status='NEW')"
+            params = []
+            if city:
+                query += " AND city = ?"
+                params.append(city)
+            cur = conn.execute(query, params)
+        elif ids:
+            placeholders = ",".join("?" for _ in ids)
+            cur = conn.execute(
+                f"UPDATE jobs SET status='DENIED' WHERE id IN ({placeholders})", ids
+            )
+        else:
+            conn.close()
+            return jsonify({"status": "error", "reason": "Provide ids or set all=true"}), 400
+        count = cur.rowcount
+        conn.commit()
+    finally:
+        conn.close()
+
+    update_history('denied', max(count, 1))
+    return jsonify({"status": "denied", "count": count})
+
 @app.route('/api/restore', methods=['POST'])
 def restore():
     conn = get_db()
@@ -393,10 +516,58 @@ def get_artifact():
 
 @app.route('/api/scrapes', methods=['GET'])
 def list_scrapes():
-    all_files = glob.glob("*.json")
-    exclude = [HISTORY_FILE, TAGS_FILE, BLACKLIST_FILE, "package.json", "tsconfig.json", PROMPTS_FILE, "master_resume.json"]
-    valid = [f for f in all_files if f not in exclude and "input_json" not in f]
-    return jsonify(valid)
+    """List scraped job dataset files with record counts so the UI can let
+    the user pick WHICH files to sync instead of importing everything.
+
+    Scans the project root AND indeed-scrapes/ (where the Apify exports land).
+    Only returns files that actually look like job datasets.
+    """
+    exclude_names = {
+        HISTORY_FILE, TAGS_FILE, BLACKLIST_FILE, "package.json",
+        "tsconfig.json", PROMPTS_FILE, "master_resume.json",
+        "resume-strike-team.json", "ai-engine-models.json",
+        "provider_config.json",
+    }
+    candidates = []
+    candidates.extend(glob.glob("*.json"))
+    candidates.extend(glob.glob("indeed-scrapes/*.json"))
+    candidates.extend(glob.glob("scrapes/*.json"))
+
+    out = []
+    seen = set()
+    for f in sorted(set(candidates)):
+        base = os.path.basename(f)
+        if base in exclude_names or "input_json" in f:
+            continue
+        if f in seen:
+            continue
+        seen.add(f)
+        try:
+            with open(f, "r", encoding="utf-8") as fh:
+                content = json.load(fh)
+            if isinstance(content, list):
+                records = content
+            elif isinstance(content, dict):
+                records = content.get("jobs") or content.get("items") or content.get("data") or []
+            else:
+                continue
+            if not isinstance(records, list) or not records:
+                continue
+            # Heuristic: a job dataset has dicts carrying a title
+            sample = records[0]
+            if not isinstance(sample, dict):
+                continue
+            if not (sample.get("title") or sample.get("jobTitle") or sample.get("positionName")):
+                continue
+            out.append({
+                "path": f,
+                "name": base,
+                "count": len(records),
+                "size_kb": round(os.path.getsize(f) / 1024, 1),
+            })
+        except Exception:
+            continue
+    return jsonify(out)
 
 @app.route('/api/migrate', methods=['POST'])
 def run_migration():
@@ -656,7 +827,6 @@ def process_job():
         resume_file=request.json.get('resume_file'),
         force=request.json.get('force', False)
     )
-
     # Enrich response with score data when available
     if res.get("status") == "success" and res.get("target_dir"):
         try:
@@ -676,6 +846,107 @@ def process_job():
     if res.get("status") == "success":
         update_history('sent_to_groq')
     return jsonify(res)
+
+
+# ── Batch processing with live progress ────────────────────────────────────
+BATCH_STATE = {
+    "running": False,
+    "total": 0,
+    "done": 0,
+    "failed": 0,
+    "current": "",
+    "current_id": "",
+    "started_at": None,
+    "finished_at": None,
+    "results": [],
+    "cancel": False,
+}
+
+
+@app.route('/api/batch_status')
+def batch_status():
+    """Poll endpoint for the Process All progress HUD."""
+    return jsonify(BATCH_STATE)
+
+
+@app.route('/api/batch_cancel', methods=['POST'])
+def batch_cancel():
+    BATCH_STATE["cancel"] = True
+    return jsonify({"status": "cancelling"})
+
+
+def _run_batch(job_ids, model, temp, resume_file, prompt_override, force):
+    """Worker thread: run execute_strike for each id, updating BATCH_STATE."""
+    BATCH_STATE.update({
+        "running": True, "total": len(job_ids), "done": 0, "failed": 0,
+        "current": "", "current_id": "", "results": [], "cancel": False,
+        "started_at": datetime.now().isoformat(), "finished_at": None,
+    })
+    for jid in job_ids:
+        if BATCH_STATE["cancel"]:
+            break
+        conn = get_db()
+        row = conn.execute("SELECT title, company FROM jobs WHERE id=?", (jid,)).fetchone()
+        conn.close()
+        label = f"{row['title']} — {row['company']}" if row else jid
+        BATCH_STATE["current"] = label
+        BATCH_STATE["current_id"] = jid
+        try:
+            res = execute_strike(
+                job_id=jid, model=model, temp=temp,
+                session_id=f"BATCH_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}",
+                prompt_override=prompt_override, resume_file=resume_file, force=force,
+            )
+            ok = res.get("status") == "success"
+            score = None
+            if ok and res.get("target_dir"):
+                try:
+                    fp = os.path.join(res["target_dir"], "final_score.json")
+                    if os.path.exists(fp):
+                        with open(fp, encoding="utf-8") as fh:
+                            score = json.load(fh).get("score")
+                except Exception:
+                    pass
+            BATCH_STATE["results"].append({
+                "id": jid, "label": label, "status": "ok" if ok else "failed",
+                "score": score, "error": res.get("error"),
+            })
+            if not ok:
+                BATCH_STATE["failed"] += 1
+            else:
+                update_history('sent_to_groq')
+        except Exception as e:
+            traceback.print_exc()
+            BATCH_STATE["failed"] += 1
+            BATCH_STATE["results"].append({
+                "id": jid, "label": label, "status": "failed", "error": str(e),
+            })
+        BATCH_STATE["done"] += 1
+    BATCH_STATE["running"] = False
+    BATCH_STATE["current"] = ""
+    BATCH_STATE["current_id"] = ""
+    BATCH_STATE["finished_at"] = datetime.now().isoformat()
+
+
+@app.route('/api/process_batch', methods=['POST'])
+def process_batch():
+    """Start a background batch. Returns immediately; poll /api/batch_status."""
+    if BATCH_STATE["running"]:
+        return jsonify({"status": "error", "reason": "A batch is already running"}), 409
+    body = request.json or {}
+    ids = body.get("ids") or []
+    if not isinstance(ids, list) or not ids:
+        return jsonify({"status": "error", "reason": "No job ids provided"}), 400
+    t = threading.Thread(
+        target=_run_batch,
+        args=(ids, body.get("model"), body.get("temp", 0.3),
+              body.get("resume_file"), body.get("prompt_override"),
+              body.get("force", False)),
+        daemon=True,
+    )
+    t.start()
+    return jsonify({"status": "started", "total": len(ids)})
+
 
 @app.route('/')
 def index(): return send_from_directory('static/camouflage', 'index.html')

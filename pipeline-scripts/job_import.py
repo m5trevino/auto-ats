@@ -228,8 +228,25 @@ def normalize_job(record: Dict) -> Optional[Dict]:
 
 def add_job(record: Dict) -> Dict:
     """Insert a single normalized job record, skipping duplicates."""
-    conn = sqlite3.connect(DB_FILE)
+    conn = sqlite3.connect(DB_FILE, timeout=30)
+    conn.execute("PRAGMA busy_timeout = 30000")
     conn.row_factory = sqlite3.Row
+    try:
+        return _add_job_inner(conn, record)
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _add_job_inner(conn, record: Dict) -> Dict:
     c = conn.cursor()
     c.execute(
         """CREATE TABLE IF NOT EXISTS jobs
@@ -240,12 +257,10 @@ def add_job(record: Dict) -> Dict:
 
     job = normalize_job(record)
     if not job:
-        conn.close()
         return {"status": "error", "reason": "invalid record"}
 
     c.execute("SELECT id FROM jobs WHERE id=?", (job["id"],))
     if c.fetchone():
-        conn.close()
         return {"status": "skipped", "id": job["id"], "reason": "duplicate"}
 
     c.execute(
@@ -257,7 +272,6 @@ def add_job(record: Dict) -> Dict:
         ),
     )
     conn.commit()
-    conn.close()
     return {"status": "added", "id": job["id"], "score": job["score"], "job_status": job["status"]}
 
 

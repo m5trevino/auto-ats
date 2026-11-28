@@ -1,0 +1,175 @@
+{
+  "domain": "transportation",
+  "contact": {
+    "name": "Matthew Trevino",
+    "location": "Turlock, CA 95380",
+    "email": "mtrevino1983@gmail.com",
+    "phone": "(209) 417-1983",
+    "linkedin": "linkedin.com/in/matthewtrevino1983",
+    "github": "github.com/m5trevino"
+  },
+  "summary": "Results-driven logistics and transportation leader with extensive experience in freight brokerage, dispatch, fleet management, warehouse operations, and carrier relations. Promoted from coordinator to director by re-architecting brokerage workflows and launching profitable new divisions. Skilled in TMS systems, route optimization, P&L oversight, and scaling operations through automation and data.",
+  "skills": [
+    {
+      "skill": "Transportation Management (TMS)",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Supply Chain Optimization",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Inventory & Warehouse Logic",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "P&L & Budget Oversight",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Carrier Relations & Brokerage",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Route Planning & Dispatch",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Freight Sales & Rate Negotiation",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Team Leadership & Driver Management",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "CRM & Workflow Automation",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "VoIP / Call-Center Systems",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    }
+  ],
+  "experience": [
+    {
+      "role": "Independent Logistics Specialist",
+      "company": "Logistics & Delivery Contractor",
+      "dates": "01/2019 \u2013 12/2023",
+      "location": "Sacramento/Turlock Area",
+      "bullets": [
+        "Executed last-mile delivery operations across Instacart, Dispatch It, and AxleHire, maintaining a 4.9+ performance rating and Platinum/Diamond status.",
+        "Optimized routes and task management to maximize on-time deliveries and customer satisfaction."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Warehouse Associate / Package Handler",
+      "company": "OnTrac Final Mile",
+      "dates": "Seasonal",
+      "location": "Fremont, CA",
+      "bullets": [
+        "Executed high-volume package handling and sorting; performed systemic sorting by zip code and logistical routing for final-mile delivery."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Transportation Coordinator \u2192 Transportation Director",
+      "company": "Van Groningen & Sons, Inc.",
+      "dates": "03/2015 \u2013 10/2022",
+      "location": "Manteca, CA",
+      "bullets": [
+        "Promoted from $45k to $80k by re-architecting freight brokerage and communication processes.",
+        "Launched a high-margin Rework Division by identifying market needs from Hub Group and creating a scalable pricing model.",
+        "Built a proprietary database of 5,000+ carriers and a targeted daily load-board newsletter via MailChimp.",
+        "Deployed a system-wide text-expansion tool (MT-FON) to automate dispatch and reduce administrative errors.",
+        "Managed fleet of 20+ drivers and 60+ daily shipments with a 99% on-time delivery rate to Walmart and Costco."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Broker Operations Manager",
+      "company": "Golden Valley Trucking Corp / Brokerage, Inc",
+      "dates": "09/2012 \u2013 03/2015",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Spearheaded CRM architecture and integration; automated load tracking and invoicing to increase efficiency by 25%.",
+        "Managed P&L, rate negotiation, and carrier relations for a network of 500+ carriers."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Sales Representative",
+      "company": "Echo Global Logistics",
+      "dates": "08/2011 \u2013 09/2012",
+      "location": "Chicago, IL / Remote",
+      "bullets": [
+        "Provided LTL and FTL transportation solutions for independent shippers; coordinated shipments between ops teams and clients."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Business Operations Manager",
+      "company": "Empty Trucks / Trevino Trucking, LLC",
+      "dates": "11/2005 \u2013 03/2010",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Managed all load booking, carrier sourcing, and accounts receivable/payable.",
+        "Architected and deployed a corporate VoIP call-center system using an Epygi appliance with advanced routing and CTI."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Logistics & Delivery Specialist",
+      "company": "Rent-A-Center / Pizza Hut",
+      "dates": "06/2000 \u2013 10/2000",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Executed last-mile delivery operations and foundational route optimization."
+      ],
+      "domain_tags": []
+    }
+  ],
+  "projects": [],
+  "education": [
+    {
+      "degree": "Associate of Science in Computer Science (In Progress)",
+      "institution": "Modesto Junior College, Modesto, CA",
+      "location": "",
+      "date": ""
+    }
+  ],
+  "certifications": [
+    "GED: (Acquired at age 17, accelerated completion)."
+  ]
+}

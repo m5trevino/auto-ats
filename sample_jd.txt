@@ -1,0 +1,19 @@
+Software Engineer - Backend
+
+Acme Logistics, San Francisco, CA (Remote)
+
+We are seeking a backend software engineer to build and maintain APIs, data pipelines, and automation tools that power our freight brokerage platform. The ideal candidate has strong Python skills, experience with REST API design using JWT authentication, and familiarity with CI/CD and Docker. Experience in logistics, transportation, or supply-chain technology is a plus.
+
+Responsibilities:
+- Design and implement RESTful APIs and microservices in Python.
+- Build ETL pipelines and data scraping workflows to ingest carrier and shipment data.
+- Maintain CI/CD pipelines and containerized deployments using Docker.
+- Collaborate with operations teams to automate brokerage workflows.
+- Write automated tests using Selenium, Pytest, and related tooling.
+
+Requirements:
+- 3+ years of Python development experience.
+- Strong understanding of API architecture, authentication (JWT), and security best practices.
+- Experience with SQL/NoSQL databases, Docker, and CI/CD.
+- Familiarity with logistics, TMS, or freight operations preferred.
+- Excellent problem-solving and communication skills.

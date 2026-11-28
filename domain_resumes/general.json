@@ -1,0 +1,256 @@
+{
+  "domain": "general",
+  "contact": {
+    "name": "Matthew Trevino",
+    "location": "Turlock, CA 95380",
+    "email": "mtrevino1983@gmail.com",
+    "phone": "(209) 417-1983",
+    "linkedin": "linkedin.com/in/matthewtrevino1983",
+    "github": "github.com/m5trevino"
+  },
+  "summary": "Versatile operator with 25+ years of cross-domain experience spanning technology, transportation, operations, customer service, and sales. Proven ability to rapidly learn complex systems, identify inefficiencies, and implement practical solutions that improve speed, accuracy, and profitability. Comfortable moving between hands-on execution and team leadership, with a consistent record of exceeding performance targets and earning advancement based on results.",
+  "skills": [
+    {
+      "skill": "Process Improvement & Workflow Design",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Cross-Functional Communication",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Reliability & Performance Under Pressure",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Customer Service & Relationship Management",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Data Entry & CRM Systems",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Basic Technical Troubleshooting (Windows, POS, Hardware)",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Inventory & Resource Coordination",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "P&L Awareness & Budget Management",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Route Planning & Time Management",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    },
+    {
+      "skill": "Team Coordination & Training",
+      "category": "",
+      "domain_tags": [
+        "all"
+      ]
+    }
+  ],
+  "experience": [
+    {
+      "role": "Operations & Customer-Facing Specialist",
+      "company": "M5 Digital, Inc.",
+      "dates": "01/2020 \u2013 Present",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Maintained high standards of system reliability and accuracy by testing software, resolving hardware issues, and supporting local business operations.",
+        "Developed clear documentation and repeatable workflows that reduced repeat problems and improved handoff between team members.",
+        "Managed customer data and credentials carefully, following security protocols to protect sensitive information.",
+        "Collected and organized large volumes of operational data to support business decisions and reporting."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Independent Logistics Specialist",
+      "company": "Logistics & Delivery Contractor",
+      "dates": "01/2019 \u2013 12/2023",
+      "location": "Sacramento/Turlock Area",
+      "bullets": [
+        "Operated as an independent contractor across multiple delivery platforms, maintaining a 4.9+ performance rating and top-tier status through consistent reliability.",
+        "Optimized daily route planning and task execution to maximize deliveries while meeting tight deadlines.",
+        "Demonstrated strong self-management, customer communication, and problem-solving in a fast-paced, metrics-driven environment."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Warehouse Associate / Package Handler",
+      "company": "OnTrac Final Mile",
+      "dates": "Seasonal",
+      "location": "Fremont, CA",
+      "bullets": [
+        "Processed high volumes of packages accurately in a time-sensitive warehouse environment.",
+        "Applied systematic sorting and routing logic to ensure on-time final-mile delivery."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Transportation Director",
+      "company": "Van Groningen & Sons, Inc.",
+      "dates": "03/2015 \u2013 10/2022",
+      "location": "Manteca, CA",
+      "bullets": [
+        "Promoted from coordinator to director by redesigning internal processes and improving communication across departments.",
+        "Launched a new service division that turned seasonal downtime into year-round revenue by identifying unmet customer needs.",
+        "Built and maintained a database of 5,000+ vendors used for daily operational communications.",
+        "Automated repetitive dispatch tasks with a system-wide text-expansion tool, reducing errors and speeding up response times.",
+        "Managed a team of 20+ drivers and 60+ daily shipments, achieving a 99% on-time delivery rate to major retail accounts."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Broker Operations Manager",
+      "company": "Golden Valley Trucking Corp / Brokerage, Inc",
+      "dates": "09/2012 \u2013 03/2015",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Oversaw daily brokerage operations including CRM management, load tracking, invoicing, and carrier relations for a network of 500+ carriers.",
+        "Managed P&L, rate negotiation, and accounts receivable/payable to protect margins and cash flow."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Sales Representative",
+      "company": "Echo Global Logistics",
+      "dates": "08/2011 \u2013 09/2012",
+      "location": "Chicago, IL / Remote",
+      "bullets": [
+        "Provided transportation and logistics solutions to independent shippers, coordinating between operations teams and clients.",
+        "Built relationships, quoted rates, and ensured service commitments were met."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Supervising Team Lead",
+      "company": "T3 Direct Marketing",
+      "dates": "03/2010 \u2013 08/2011",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Supervised a team of marketing agents in a B2B lead-generation environment.",
+        "Set a new performance standard by booking three verified appointments before lunch on the first day of a new campaign."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Business Operations Manager",
+      "company": "Empty Trucks / Trevino Trucking, LLC",
+      "dates": "11/2005 \u2013 03/2010",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Managed all daily operations including load booking, vendor sourcing, billing, and accounts receivable/payable.",
+        "Implemented a corporate VoIP call-center system with advanced routing, improving communication efficiency."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "IT Systems Implementation Lead / Warehouse",
+      "company": "Pops Bargain Outlet",
+      "dates": "07/2004 \u2013 11/2005",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Led the migration from manual pricing to a barcode-based POS and inventory system.",
+        "Built the product database from scratch and trained staff on the new checkout process."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Professional Fundraiser",
+      "company": "Directline Technologies",
+      "dates": "04/2003 \u2013 07/2004",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Conducted high-volume outbound calls for university fundraising using scripted messaging and CRM tools.",
+        "Built rapport quickly and met daily contribution goals."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Lead Generation Specialist",
+      "company": "Patriot Imaging (Key Data Systems)",
+      "dates": "11/2001 \u2013 02/2002",
+      "location": "Van Nuys, CA",
+      "bullets": [
+        "Researched and acquired hard-to-find procurement directories to reach decision-makers directly.",
+        "Demonstrated resourcefulness and initiative in a competitive sales environment."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "TTY Communications Specialist",
+      "company": "GC Services",
+      "dates": "2000 \u2013 2001",
+      "location": "Patterson, CA",
+      "bullets": [
+        "Provided real-time text-to-voice communication services for government deaf-community contracts.",
+        "Passed a 60 WPM typing requirement and maintained accuracy under pressure."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Logistics & Delivery Specialist",
+      "company": "Rent-A-Center / Pizza Hut",
+      "dates": "06/2000 \u2013 10/2000",
+      "location": "Turlock, CA",
+      "bullets": [
+        "Executed last-mile delivery operations with attention to route efficiency and customer service."
+      ],
+      "domain_tags": []
+    },
+    {
+      "role": "Operations Technician",
+      "company": "Prime Shine Car Wash",
+      "dates": "02/1999 \u2013 07/1999",
+      "location": "Central CA",
+      "bullets": [
+        "Managed vehicle throughput and quality control in a high-volume automated system."
+      ],
+      "domain_tags": []
+    }
+  ],
+  "projects": [],
+  "education": [
+    {
+      "degree": "Associate of Science in Computer Science (In Progress)",
+      "institution": "Modesto Junior College, Modesto, CA",
+      "location": "",
+      "date": ""
+    }
+  ],
+  "certifications": [
+    "GED: (Acquired at age 17, accelerated completion)."
+  ]
+}

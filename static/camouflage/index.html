@@ -48,7 +48,15 @@
             <div style="font-weight:normal; font-size:14px; margin-right:10px;">
                 <i class="bi bi-bell"></i>
             </div>
-            <i class="bi bi-person-circle" style="font-size:24px; color:#2d2d2d;"></i>
+            <div id="profile-switcher" style="display:flex; align-items:center; gap:6px; cursor:pointer; padding:4px 8px; border:1px solid #d4d2d0; border-radius:20px;" onclick="openProfileMenu(event)">
+                <i class="bi bi-person-circle" style="font-size:22px; color:#2557a7;"></i>
+                <span id="profile-label" style="font-size:13px; font-weight:600;">Matt</span>
+                <i class="bi bi-caret-down-fill" style="font-size:9px; color:#666;"></i>
+            </div>
+            <div id="profile-menu" style="display:none; position:absolute; top:52px; right:24px; background:#fff; border:1px solid #d4d2d0; border-radius:8px; box-shadow:0 4px 16px rgba(0,0,0,0.15); z-index:900; min-width:190px; overflow:hidden;">
+                <div style="padding:8px 12px; font-size:11px; color:#666; background:#f3f2f1; font-weight:600;">USE PROFILE</div>
+                <div id="profile-menu-items"></div>
+            </div>
         </div>
     </div>
 
@@ -70,7 +78,17 @@
 
         <div class="content-grid">
             <!-- LEFT: FEED -->
-            <div class="feed-col" id="feed-container"></div>
+            <div class="feed-col">
+                <div id="feed-toolbar" style="display:flex; gap:8px; align-items:center; padding:10px 14px; background:#fff; border:1px solid #e4e2e0; border-radius:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <span id="feed-count" style="font-size:12px; color:#666;">—</span>
+                    <div style="flex:1;"></div>
+                    <select id="feed-city-filter" onchange="fetchFeed('NEW')" style="padding:5px 8px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
+                        <option value="">All cities</option>
+                    </select>
+                    <button class="btn-sm-ghost" id="deny-all-btn" onclick="denyAllInFeed()" style="border-color:#b71b1b; color:#b71b1b; font-weight:600;">Deny All in Feed</button>
+                </div>
+                <div id="feed-container"></div>
+            </div>
 
             <!-- RIGHT: DETAIL -->
             <div class="detail-col">
@@ -108,7 +126,21 @@
     <div id="view-factory" class="view-section">
         <div class="content-grid">
             <!-- LEFT: APPROVED LIST -->
-            <div class="feed-col" id="factory-container"></div>
+            <div class="feed-col">
+                <div id="factory-toolbar" style="display:flex; gap:8px; align-items:center; padding:10px 14px; background:#fff; border:1px solid #e4e2e0; border-radius:8px; margin-bottom:10px; flex-wrap:wrap;">
+                    <label style="display:flex; align-items:center; gap:6px; font-size:13px; font-weight:600; cursor:pointer;">
+                        <input type="checkbox" id="select-all-jobs" onchange="toggleSelectAll(this.checked)" style="transform:scale(1.15);">
+                        ALL
+                    </label>
+                    <span id="selected-count" style="font-size:12px; color:#666;">0 selected</span>
+                    <div style="flex:1;"></div>
+                    <select id="factory-city-filter" onchange="fetchFeed('GENERATION')" style="padding:5px 8px; border:1px solid #ccc; border-radius:4px; font-size:12px;">
+                        <option value="">All cities</option>
+                    </select>
+                    <button class="btn-sm-ghost" onclick="processSelected()" style="border-color:#2557a7; color:#2557a7; font-weight:600;">Process Selected</button>
+                </div>
+                <div id="factory-container"></div>
+            </div>
 
             <!-- RIGHT: PRECISION DETAIL -->
             <div class="detail-col">
@@ -198,6 +230,56 @@
             <div id="mi-status" style="margin-top:15px; padding:10px; border-radius:4px; display:none;"></div>
         </div>
     </div>
+
+    <div id="intel-picker-modal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:1001; align-items:center; justify-content:center;">
+        <div style="background:#fff; width:640px; max-width:95%; max-height:85vh; overflow-y:auto; border-radius:8px; padding:24px; box-shadow:0 4px 20px rgba(0,0,0,0.2);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <h2 style="font-size:20px; margin:0;">Select Intel Files</h2>
+                <button class="btn-sm-ghost" onclick="closeIntelPicker()">&times;</button>
+            </div>
+            <div style="font-size:13px; color:#595959; margin-bottom:12px;">
+                Only the files you check will be imported. Nothing else in the project is touched.
+            </div>
+            <div style="display:flex; gap:8px; margin-bottom:12px;">
+                <button class="btn-sm-ghost" onclick="toggleAllIntelFiles(true)">Select all</button>
+                <button class="btn-sm-ghost" onclick="toggleAllIntelFiles(false)">Select none</button>
+            </div>
+            <div id="intel-picker-list" style="border:1px solid #e4e2e0; border-radius:6px; padding:10px; max-height:45vh; overflow-y:auto;"></div>
+            <div id="intel-picker-status" style="display:none; margin-top:12px; padding:8px; border-radius:4px; background:#f3f2f1; font-size:13px;"></div>
+            <div style="display:flex; gap:10px; margin-top:16px;">
+                <button class="btn-action btn-tailor" onclick="confirmIntelImport()">Import Selected</button>
+                <button class="btn-sm-ghost" onclick="closeIntelPicker()">Cancel</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="batch-hud" style="display:none; position:fixed; bottom:20px; right:20px; width:380px; background:#fff; border:1px solid #d4d2d0; border-radius:10px; box-shadow:0 8px 28px rgba(0,0,0,0.22); z-index:1200; overflow:hidden;">
+        <div style="padding:12px 14px; background:#2557a7; color:#fff; display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-weight:700; font-size:13px;" id="hud-title">PROCESSING</span>
+            <button onclick="hideBatchHud()" style="background:transparent; border:none; color:#fff; font-size:16px; cursor:pointer; line-height:1;">&times;</button>
+        </div>
+        <div style="padding:14px;">
+            <div id="hud-spinner" style="display:flex; align-items:center; gap:8px; font-size:12px; color:#2557a7; margin-bottom:8px;">
+                <span class="hud-dot"></span><span id="hud-model">model: auto</span>
+            </div>
+            <div id="hud-current" style="font-size:13px; margin-bottom:6px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">—</div>
+            <div style="height:8px; background:#e4e2e0; border-radius:4px; overflow:hidden; margin-bottom:8px;">
+                <div id="hud-bar" style="height:100%; width:0%; background:#2a8547; transition:width .3s;"></div>
+            </div>
+            <div id="hud-stats" style="font-size:12px; color:#666; display:flex; gap:14px;">
+                <span>done: 0</span><span>failed: 0</span><span>total: 0</span>
+            </div>
+            <div id="hud-log" style="margin-top:10px; max-height:150px; overflow-y:auto; font-size:11px; font-family:monospace; background:#f7f7f7; border-radius:4px; padding:6px; display:none;"></div>
+            <button id="hud-cancel" class="btn-sm-ghost" onclick="cancelBatch()" style="margin-top:10px; width:100%; border-color:#b71b1b; color:#b71b1b;">Stop</button>
+        </div>
+    </div>
+
+    <style>
+        .hud-dot { width:8px; height:8px; border-radius:50%; background:#2557a7; display:inline-block; animation:hudpulse 1s infinite; }
+        @keyframes hudpulse { 0%,100%{opacity:.3;} 50%{opacity:1;} }
+        .job-select { margin-right:8px; transform:scale(1.15); }
+        .job-card.selected { outline:2px solid #2557a7; background:#f0f5ff; }
+    </style>
 
     <script src="/static/camouflage/ghost.js"></script>
 </body>
