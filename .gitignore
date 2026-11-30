@@ -65,3 +65,11 @@ logs.zip
 *.swo
 .vscode/
 .idea/
+
+# soma runtime artifacts
+resume_soma_template.db
+jobs/
+
+# soma runtime artifacts
+resume_soma_template.db
+jobs/
