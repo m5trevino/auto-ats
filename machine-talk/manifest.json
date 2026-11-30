@@ -140,13 +140,8 @@
       }
     },
     "cli_commands": {
-      "init_db": "python orchestrator.py init-db --db resume.db",
-      "seed_agents": "python orchestrator.py seed --db resume.db --agents-dir ./agents",
-      "ingest_master": "python orchestrator.py ingest-master --db resume.db --master-file master.txt",
-      "add_job": "python orchestrator.py add-job --db resume.db --resume-id 1 --jd-file jd.txt",
-      "run_approved": "python orchestrator.py run-approved --db resume.db",
-      "run_job": "python orchestrator.py run-job --db resume.db --job-id {id}",
-      "status": "python orchestrator.py status --db resume.db"
+      "build_template": "python3 build_resume_soma.py",
+      "new_job": "python3 new_job.py --template resume_soma_template.db --job-id <id> --title <t> --company <c> --master master.txt --jd <jd.txt> --out jobs/<id>/resume.db"
     }
   }
 }

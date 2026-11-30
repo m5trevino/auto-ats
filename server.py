@@ -36,11 +36,12 @@ for p in (_PROJECT_ROOT, _PIPELINE_SCRIPTS):
 try:
     import migration_engine
     import pdf_engine
-    from strike_handler import execute_strike, get_db, sanitize_filename, get_target_dir
     from ats_scorer import ATSScorer
     from job_import import add_job, import_jobs
 except ImportError as e:
     print(f"[!] CRITICAL ENGINE IMPORT ERROR: {e}")
+
+PIPELINE_REMOVED = "prompt pipeline removed — use soma machine-talk DB"
 
 load_dotenv()
 
@@ -817,6 +818,7 @@ def get_scores():
 @app.route('/api/process_job', methods=['POST'])
 def process_job():
     """Run the hardened 6-strike pipeline for a job and return scores."""
+    return jsonify({"error": PIPELINE_REMOVED}), 503
     session_id = f"STRIKE_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
     res = execute_strike(
         job_id=request.json['id'],
@@ -892,11 +894,7 @@ def _run_batch(job_ids, model, temp, resume_file, prompt_override, force):
         BATCH_STATE["current"] = label
         BATCH_STATE["current_id"] = jid
         try:
-            res = execute_strike(
-                job_id=jid, model=model, temp=temp,
-                session_id=f"BATCH_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}",
-                prompt_override=prompt_override, resume_file=resume_file, force=force,
-            )
+            res = {"status": "error", "error": PIPELINE_REMOVED}
             ok = res.get("status") == "success"
             score = None
             if ok and res.get("target_dir"):

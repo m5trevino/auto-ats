@@ -5,12 +5,12 @@ Open-source, self-hosted resume tailoring system. Clone it, drop in your master 
 ## What it does
 
 - Scores your master resume against a job description before generation.
-- Runs a 6-strike LLM pipeline to tailor your resume to the job.
+- Tailors your resume via tool-calling stages stored in a per-job soma DB (no prompts).
 - Scores the generated resume and shows improvement.
 - Generates a PDF automatically.
 - Supports manual entry, bulk JSON import, file upload, and browser userscripts (e.g. Indeed).
 
-## Quick start (database-driven orchestrator)
+## Quick start (soma machine-talk flow)
 
 ```bash
 git clone <repo-url> auto-ats
@@ -24,17 +24,13 @@ cp .env.example .env
 
 cp /path/to/your/resume.txt master.txt
 
-python3 orchestrator.py init-db --db resume.db
-python3 orchestrator.py seed --db resume.db --agents-dir agents
-python3 orchestrator.py ingest-master --db resume.db --master-file master.txt
-
-# Add a job and run the strike team
-python3 orchestrator.py add-job --db resume.db --resume-id 1 --jd-file jd.txt
-python3 orchestrator.py run-approved --db resume.db
-
-# Check results
-python3 orchestrator.py status --db resume.db
+python3 build_resume_soma.py        # builds resume_soma_template.db (once)
+python3 new_job.py --template resume_soma_template.db --job-id job_001 \
+  --title "<title>" --company "<company>" --master master.txt --jd jd.txt \
+  --out jobs/job_001/resume.db
 ```
+
+LLMs are called only through tool schemas stored in the per-job DB. See `AGENTS.md`.
 
 The web UI is also available via `python3 server.py` for browsing jobs and approving them visually.
 
@@ -109,14 +105,11 @@ You can store multiple resumes in `resumes/` and switch between them per job.
 
 ## Workflow
 
-### Database orchestrator
+### Soma machine-talk DB
 
-1. Seed agents: `python3 orchestrator.py seed --agents-dir agents`
-2. Ingest your master resume: `python3 orchestrator.py ingest-master --master-file master.txt`
-3. Add jobs via `add-job` or the web UI (status becomes `APPROVED`).
-4. Run approved jobs: `python3 orchestrator.py run-approved`
-5. Each strike is one row in `agent_runs`. Inspect with `status` or query the DB directly.
-6. The final resume JSON is in the TB-105 `output_json` column.
+1. Build the template once: `python3 build_resume_soma.py`
+2. Create a per-job DB: `python3 new_job.py --template resume_soma_template.db --job-id <id> --title <t> --company <c> --master master.txt --jd <jd.txt> --out jobs/<id>/resume.db`
+3. Stages 0-8 run per `machine_talk_routing`; the audit chain lives in `pipeline_ledger`.
 
 ### Web UI workflow
 
@@ -151,29 +144,20 @@ Or create `provider_config.json`:
 
 ```
 auto-ats/
-├── orchestrator.py           # SQLModel strike-team runner (new)
+├── AGENTS.md                 # Tool-calling-only rule and pipeline spec
 ├── server.py                 # Flask API / camouflage UI
-├── agents/                   # tb-*.json strike team agent specs
-│   ├── tb-101.json
-│   ├── tb-102.json
-│   ├── tb-103.json
-│   ├── tb-104.json
-│   └── tb-105.json
-├── resume-strike-team.json   # Pipeline manifest for the strike team
-├── pipeline-scripts/         # Scorer, legacy strike orchestrator, import engine
-│   ├── ats_scorer.py
-│   ├── strike_handler.py
-│   └── job_import.py
+├── build_resume_soma.py      # Builds resume_soma_template.db
+├── new_job.py                # Creates a per-job soma DB
+├── agents/                   # tb-*.json tool schemas
+├── machine-talk/             # Contracts and manifest
+├── mt/                       # SOMA v2 conversion chain
+├── pipeline-scripts/         # Scorer and import engine
 ├── static/camouflage/        # Indeed-clone web UI
-│   ├── index.html
-│   ├── ghost.js
-│   └── style.css
-├── payloads/prompts/         # 6-strike prompts
+├── docs/                     # Reference only
 ├── targets/                  # Generated resumes + PDFs (gitignored)
-├── resume.db                 # New SQLModel orchestrator DB (gitignored)
-├── jobs.db                   # Legacy SQLite metadata (gitignored)
-├── master.txt                # Your master resume (gitignored, template provided)
-└── resumes/                  # Optional additional resumes (gitignored)
+├── jobs/                     # Per-job soma DBs
+├── jobs.db                   # SQLite job metadata (gitignored)
+└── master.txt                # Your master resume (gitignored, template provided)
 ```
 
 ## Notes
