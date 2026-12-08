@@ -1,0 +1,44 @@
+{
+  "name": "auto-ats-profile",
+  "description": "Auto-ATS profile for resume tailoring",
+  "deck": [
+    {
+      "modelId": "gpt-4o-mini",
+      "modelName": "GPT-4o-mini",
+      "provider": "OpenRouter",
+      "providerLabel": "OpenRouter",
+      "pricing": {
+        "input_1m": 0.15,
+        "output_1m": 0.6,
+        "cache_read_1m": 0.03,
+        "known": true,
+        "free_kind": "unknown"
+      },
+      "free": false,
+      "free_label": null,
+      "context": 128000,
+      "max_output": 8192,
+      "capabilities": {
+        "text": true,
+        "tools": false,
+        "image": false,
+        "reasoning": false
+      }
+    }
+  ],
+  "stages": [
+    {
+      "stageName": "process_job",
+      "pinnedModels": [
+        "gpt-4o-mini"
+      ],
+      "useDeck": true
+    }
+  ],
+  "pipeline": {
+    "timeout": 120,
+    "maxRetries": 3,
+    "engineUrl": "http://engine.save-aichats.com:3099",
+    "engineKey": ""
+  }
+}

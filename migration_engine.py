@@ -105,6 +105,9 @@ def _process_files_inner(conn, file_list):
                  (id TEXT PRIMARY KEY, title TEXT, company TEXT, city TEXT,
                   state TEXT, date_posted INTEGER, annual_pay INTEGER,
                   pay_fmt TEXT, score INTEGER, raw_json TEXT, status TEXT)''')
+    from sources import ensure_schema, source_from_path, guess_source
+    ensure_schema(conn)
+    imported_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     # Load Intelligence Vault
     tags_db = {}
@@ -131,6 +134,7 @@ def _process_files_inner(conn, file_list):
             continue
 
         stats["files"] += 1
+        folder_source = source_from_path(filename)  # scrapes/<source>/... (or indeed-scrapes/)
 
         for job in jobs:
             jid = job.get('key')
@@ -141,6 +145,11 @@ def _process_files_inner(conn, file_list):
             if row:
                 stats["skipped"] += 1
                 continue
+
+            # source = the scrapes/<source>/ folder; files elsewhere fall back to record/url detection
+            src = folder_source or guess_source(job, filename=os.path.basename(filename))
+            job = dict(job)
+            job['source'] = src
 
             title = safe_str(job.get('title')).lower()
             employer = safe_str((job.get('employer') or {}).get('name')).lower()
@@ -159,7 +168,8 @@ def _process_files_inner(conn, file_list):
             pay_val, pay_fmt = normalize_pay(job)
             loc = job.get('location') or {}
 
-            c.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)", (
+            c.execute("""INSERT INTO jobs (id,title,company,city,state,date_posted,annual_pay,pay_fmt,
+                         score,raw_json,status,source_file,imported_at,source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
                 jid,
                 safe_str(job.get('title')) or 'Unknown',
                 safe_str((job.get('employer') or {}).get('name')) or 'Unknown',
@@ -170,8 +180,15 @@ def _process_files_inner(conn, file_list):
                 pay_fmt,
                 score,
                 json.dumps(job),
-                status
+                status,
+                os.path.basename(filename),
+                imported_at,
+                src
             ))
+            c.execute("""INSERT INTO job_events(job_id,ts,event,from_status,to_status,source,source_file,title,company)
+                         VALUES (?,?,'imported',NULL,?,?,?,?,?)""",
+                      (jid, imported_at, status, os.path.basename(filename), os.path.basename(filename),
+                       safe_str(job.get('title')), safe_str((job.get('employer') or {}).get('name'))))
             if status == "NEW": stats["new"] += 1
 
     conn.commit()

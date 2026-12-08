@@ -3,6 +3,57 @@ let globalJobs = [];
 let currentView = 'FEED';
 let currentJobId = null;
 
+// ── SOURCE CHIP + SOURCE FILTER ───────────────────────────────────────────
+// A job's source = the scrapes/<source>/ folder it was imported from (honest, indeed, ...).
+// selectedSource ('' = all) is shared by every stage/tab and persists in localStorage.
+let selectedSource = localStorage.getItem('ats_source') || '';
+let knownSources = [];   // [{source,name,color,total}] from /api/job_sources
+let stageJobs = [];      // UNFILTERED jobs of the stage on screen (chip counts come from this)
+
+function escHtml(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function srcFallbackColor(slug) { let h = 0; for (const ch of String(slug)) h = (h * 31 + ch.charCodeAt(0)) % 360; return `hsl(${h},55%,36%)`; }
+function srcInfo(j) {
+    const slug = (j && (j.source || j)) || 'unknown';
+    const s = typeof slug === 'string' ? slug : 'unknown';
+    const known = knownSources.find(k => k.source === s) || {};
+    return {
+        source: s,
+        name: (j && j.source_name) || known.name || s.replace(/[-_]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase()),
+        color: (j && j.source_color) || known.color || srcFallbackColor(s)
+    };
+}
+function srcChip(j, extraStyle) {
+    const i = srcInfo(j);
+    return `<span class="src-chip" title="Source: ${escHtml(i.name)}" style="--c:${escHtml(i.color)};${extraStyle || ''}">${escHtml(i.name)}</span>`;
+}
+function srcChipRaw(name, color) { return `<span class="src-chip" style="--c:${escHtml(color || '#868e96')};">${escHtml(name)}</span>`; }
+function sourceFilterFn(j) { return !selectedSource || (j.source || 'unknown') === selectedSource; }
+async function loadKnownSources() {
+    try { const r = await fetch('/api/job_sources'); const d = await r.json(); if (Array.isArray(d)) knownSources = d; }
+    catch (e) { console.error('Could not load sources.', e); }
+}
+function renderSourceBars() {
+    const counts = {};
+    stageJobs.forEach(j => { const s = j.source || 'unknown'; counts[s] = (counts[s] || 0) + 1; });
+    const slugs = new Set([...knownSources.map(k => k.source), ...Object.keys(counts)]);
+    if (selectedSource) slugs.add(selectedSource);
+    const meta = s => srcInfo(stageJobs.find(j => (j.source || 'unknown') === s) || s);
+    const opts = [...slugs].map(s => ({ s, m: meta(s), n: counts[s] || 0 }))
+        .sort((a, b) => b.n - a.n || a.m.name.localeCompare(b.m.name));
+    const html = `<span class="src-filter-label">SOURCE</span>` +
+        `<button type="button" class="src-opt${selectedSource ? '' : ' active'}" style="--c:#2d2d2d;" onclick="setSourceFilter('')">All (${stageJobs.length})</button>` +
+        opts.map(o => `<button type="button" class="src-opt${selectedSource === o.s ? ' active' : ''}${o.n ? '' : ' empty'}" style="--c:${escHtml(o.m.color)};" onclick="setSourceFilter('${escHtml(o.s)}')">${escHtml(o.m.name)} (${o.n})</button>`).join('');
+    document.querySelectorAll('.src-filter-bar').forEach(el => { el.innerHTML = html; });
+}
+function setSourceFilter(s) {
+    selectedSource = s || '';
+    if (selectedSource) localStorage.setItem('ats_source', selectedSource); else localStorage.removeItem('ats_source');
+    switchView(currentView);
+}
+function sourceFilterNote(total) {
+    return selectedSource ? ` · source: ${srcInfo(selectedSource).name} (of ${total})` : '';
+}
+
 // PERSISTENCE LAYER — selections survive page reloads
 let selectedModel = localStorage.getItem('ats_model') || "auto";
 let selectedResume = localStorage.getItem('ats_resume') || null; // resolved in loadResumes()
@@ -21,9 +72,21 @@ function setResume(name) {
 // so a family member's resume is not silently replaced by the primary one.
 function defaultResume(list) {
     if (!list || list.length === 0) return "master.txt";
-    const jr = list.find(r => /(^|[^a-z])jr([^a-z]|$)/i.test(r));
-    if (jr) return jr;
     return list.includes("master.txt") ? "master.txt" : list[0];
+}
+
+
+// Generated date/time + model-call counts (from generated_at / run_meta.json via /api/jobs)
+function generatedInfoHtml(job) {
+    if (!job || job.status !== 'DELIVERED') return '';
+    let when = 'unknown';
+    if (job.generated_at) {
+        const d = new Date(job.generated_at);
+        when = isNaN(d.getTime()) ? job.generated_at : d.toLocaleString();
+    }
+    const calls = (job.model_calls !== undefined && job.model_calls !== null) ? job.model_calls : 'n/a';
+    const tokens = (job.total_tokens !== undefined && job.total_tokens !== null) ? job.total_tokens : 'n/a';
+    return `<div class="generated-info" style="font-size:11px; color:#666; margin-top:4px;">Generated: ${when} &middot; calls: ${calls} &middot; tokens: ${tokens}</div>`;
 }
 
 // ── PROFILE SWITCHER (navbar avatar) ───────────────────────────────────────
@@ -42,7 +105,7 @@ async function loadProfiles() {
                      style="padding:9px 12px; font-size:13px; cursor:pointer; display:flex; justify-content:space-between; gap:10px;"
                      onmouseover="this.style.background='#f3f2f1'" onmouseout="this.style.background='#fff'">
                     <span>${p.label}</span>
-                    <span style="color:#999; font-size:11px;">${p.short}</span>
+                    <span style="color:#999; font-size:11px;">${p.path}</span>
                 </div>
             `).join('');
         }
@@ -86,7 +149,7 @@ async function loadCities(status) {
     try {
         const sel = activeCitySelect();
         if (!sel) return;
-        const res = await fetch(`/api/cities?status=${status}`);
+        const res = await fetch(`/api/cities?status=${status}` + (selectedSource ? `&source=${encodeURIComponent(selectedSource)}` : ''));
         const cities = await res.json();
         const keep = sel.value;
         sel.innerHTML = '<option value="">All cities</option>' +
@@ -103,7 +166,8 @@ async function denyAllInFeed() {
 
     const citySel = activeCitySelect();
     const city = citySel ? citySel.value : '';
-    const scope = city ? `in ${city}` : 'in the feed';
+    const srcNote = selectedSource ? ` from ${srcInfo(selectedSource).name}` : '';
+    const scope = (city ? `in ${city}` : 'in the feed') + srcNote;
     if (!confirm(`Deny all ${count} job(s) ${scope}?\n\nThey move to the Denied tab and can be restored from there.`)) return;
 
     const btn = document.getElementById('deny-all-btn');
@@ -112,7 +176,7 @@ async function denyAllInFeed() {
         const res = await fetch('/api/deny_batch', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(city ? { all: true, city } : { all: true })
+            body: JSON.stringify(Object.assign({ all: true }, city ? { city } : {}, selectedSource ? { source: selectedSource } : {}))
         });
         const data = await res.json();
         if (data.status === 'denied') {
@@ -224,6 +288,7 @@ async function pollBatch() {
         document.getElementById('hud-bar').style.width = pct + '%';
         document.getElementById('hud-stats').innerHTML =
             `<span>done: ${s.done}</span><span>failed: ${s.failed}</span><span>total: ${s.total}</span>`;
+        jpBatchUpdate(s.current_id);
 
         const log = document.getElementById('hud-log');
         if (s.results && s.results.length) {
@@ -241,7 +306,7 @@ async function pollBatch() {
             document.getElementById('hud-title').textContent = s.failed > 0 ? 'FINISHED (with errors)' : 'FINISHED';
             document.getElementById('hud-spinner').style.display = 'none';
             document.getElementById('hud-cancel').style.display = 'none';
-            fetchFeed(currentView === 'FACTORY' ? 'GENERATION' : 'NEW');
+            fetchFeed(currentView === 'FACTORY' ? 'GENERATION&view_mode=pending' : 'NEW');
         }
     } catch (e) { console.error('batch poll failed', e); }
 }
@@ -270,7 +335,7 @@ function switchView(view) {
 
     if (view === 'FEED') fetchFeed('NEW');
     if (view === 'TAGGING') renderRefineryView();
-    if (view === 'FACTORY') fetchFeed('APPROVED');
+    if (view === 'FACTORY') fetchFeed('GENERATION&view_mode=pending');
     if (view === 'ARCHIVE') fetchArchive();
     if (view === 'DENIED') fetchFeed('DENIED');
 }
@@ -376,10 +441,13 @@ async function fetchFeed(status = 'NEW') {
     if (city) url += `&city=${encodeURIComponent(city)}`;
 
     const res = await fetch(url);
-    globalJobs = await res.json();
+    stageJobs = await res.json();
+    await loadKnownSources();
+    globalJobs = stageJobs.filter(sourceFilterFn);
+    renderSourceBars();
 
     const fc = document.getElementById('feed-count');
-    if (fc) fc.textContent = `${globalJobs.length} job(s) in feed`;
+    if (fc) fc.textContent = `${globalJobs.length} job(s) in feed` + sourceFilterNote(stageJobs.length);
 
     renderFeedList(globalJobs);
     if (globalJobs.length > 0) {
@@ -396,7 +464,9 @@ async function fetchFeed(status = 'NEW') {
 
 async function renderRefineryView() {
     const res = await fetch('/api/jobs?status=APPROVED');
-    const jobs = await res.json();
+    stageJobs = await res.json();
+    await loadKnownSources();
+    const jobs = stageJobs.filter(sourceFilterFn);
     globalJobs = jobs; // Sync for detail loading
     const container = document.getElementById('refinery-container');
 
@@ -404,7 +474,8 @@ async function renderRefineryView() {
         <div style="display:flex; gap:20px; height:600px;">
             <div style="flex:1; border-right:1px solid #eee; padding-right:20px; overflow-y:auto;">
                 <h4 style="margin-bottom:10px; color:#2557a7;">APPROVED TARGETS</h4>
-                ${jobs.map(j => `<div class="job-card" style="padding:10px; margin-bottom:10px; cursor:pointer;" onclick="loadDetail('${j.id}')">${j.title}</div>`).join('')}
+                <div class="src-filter-bar" style="margin-bottom:10px;"></div>
+                ${jobs.map(j => `<div class="job-card" style="padding:10px; margin-bottom:10px; cursor:pointer;" onclick="loadDetail('${j.id}')">${srcChip(j)} ${j.title}</div>`).join('')}
                 ${jobs.length === 0 ? '<div style="color:#999;">No approved jobs to refine.</div>' : ''}
             </div>
             <div id="tag-refinery-pane" style="flex:2; overflow-y:auto;">
@@ -412,6 +483,7 @@ async function renderRefineryView() {
             </div>
         </div>
     `;
+    renderSourceBars();
 }
 
 function openManualImport() {
@@ -628,8 +700,13 @@ async function approveJob(id) {
     fetchFeed('NEW');
 }
 
+async function restoreJob(id) {
+    await fetch('/api/restore', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:id})});
+    fetchFeed('DENIED');
+}
+
 function renderFeedList(jobs) {
-    const containerId = (currentView === 'FACTORY') ? 'factory-container' : 'feed-container';
+    const containerId = (currentView === 'FACTORY') ? 'factory-container' : (currentView === 'DENIED' ? 'denied-container' : 'feed-container');
     const container = document.getElementById(containerId);
     if (!container) return;
     container.innerHTML = '';
@@ -655,7 +732,7 @@ function renderFeedList(jobs) {
         const showSelect = (currentView === 'FACTORY');
         card.innerHTML = `
             <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-                <div class="badge-new">${job.status}</div>
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;"><div class="badge-new">${job.status}</div>${srcChip(job)}</div>
                 <div style="display:flex; align-items:center; gap:10px;">
                     <div style="font-weight:bold; color:#2557a7; font-size:12px;">SCORE: ${job.score}</div>
                     ${showSelect ? `<input type="checkbox" class="job-select" id="sel-${job.id}"
@@ -665,7 +742,11 @@ function renderFeedList(jobs) {
             <div class="job-title">${job.title}</div>
             <div class="job-company">${job.company}</div>
             <div class="job-loc">${job.city}</div>
+            <div style="font-size:11px; color:#767676; margin-top:4px; word-break:break-all;">src: ${job.source_file || 'legacy'}${job.imported_at ? ' · loaded ' + job.imported_at : ''}</div>
+            ${generatedInfoHtml(job)}
+            ${(currentView === 'FACTORY') ? `<div style="margin-top:6px;"><a href="/logs?id=${encodeURIComponent(job.id)}" target="_blank" onclick="event.stopPropagation()" style="font-size:12px; color:#2557a7;">Logs</a></div>` : ''}
             <div style="margin-top:10px;"><span class="pill-gray">${job.pay}</span></div>
+            ${(currentView === 'DENIED') ? `<div style="margin-top:8px;"><button class="btn-sm-ghost" onclick="event.stopPropagation(); restoreJob('${job.id}')">Restore</button></div>` : ''}
             <div id="smuggler-${job.id}" style="margin-top:12px;"></div>
         `;
         card.addEventListener('click', () => loadDetail(job.id));
@@ -698,7 +779,8 @@ async function loadDetail(id) {
     // RENDER HEADER
     document.getElementById(headerId).innerHTML = `
         <div class="job-title" style="font-size:24px; margin-bottom:10px;">${job.title}</div>
-        <div style="margin-bottom:12px; font-size:15px;">${job.company} • ${job.city}</div>
+        <div style="margin-bottom:12px; font-size:15px;">${job.company} • ${job.city} &nbsp;${srcChip(job)}</div>
+        <div style="font-size:11px; color:#767676; margin-top:4px; word-break:break-all;">src: ${job.source_file || 'legacy'}${job.imported_at ? ' · loaded ' + job.imported_at : ''}</div>
 
         <div style="margin-top:20px; display:flex; gap:10px;">
             ${job.status === 'NEW' ? `
@@ -788,7 +870,9 @@ function renderTagRefinery(details) {
     const unsorted = details.skills.filter(s => s.category === 'new');
     const sorted = details.skills.filter(s => s.category !== 'new');
 
+    const curJob = (globalJobs || []).find(j => j.id === currentJobId);
     pane.innerHTML = `
+        ${curJob ? `<div style="margin-bottom:12px; font-weight:700;">${curJob.title} ${srcChip(curJob)}</div>` : ''}
         <h4 style="color:#595959; font-size:14px;">UNSORTED SIGNALS</h4>
         <div style="padding:10px; border:1px solid #eee; border-radius:8px; margin-bottom:20px;">
             ${unsorted.map(s => `<span class="skill-tag" style="background:#fff3e0; border-color:#ffb74d; color:#e65100; cursor:pointer;" onclick="harvestTagUI('${s.name}', 'skills')">${s.name}</span>`).join('')}
@@ -923,6 +1007,7 @@ async function processJob(id, force = false) {
 
     const btn = header.querySelector('#btn-tailor');
     if (btn) btn.innerText = force ? "Forcing..." : "Processing...";
+    jpStartSingle(id, body);
 
     const model = header.querySelector('.set-model-select').value || "auto";
     const temp = header.querySelector('.set-temp-slider').value;
@@ -957,6 +1042,7 @@ async function processJob(id, force = false) {
                 `;
             }
             switchView('ARCHIVE');
+            fetchFeed('GENERATION&view_mode=pending');
         } else if (data.status === 'rejected') {
             if (body) {
                 body.innerHTML = `
@@ -978,6 +1064,7 @@ async function processJob(id, force = false) {
             alert("Error: " + (data.error || JSON.stringify(data)));
         }
     } catch (e) { alert("Network Error"); }
+    jpStopSingle();
     if (btn) btn.innerText = "Create Tailored";
 }
 
@@ -1000,7 +1087,10 @@ async function createPDF(id) {
 
 async function fetchArchive() {
     const res = await fetch('/api/jobs?status=DELIVERED');
-    globalJobs = await res.json();
+    stageJobs = await res.json();
+    await loadKnownSources();
+    globalJobs = stageJobs.filter(sourceFilterFn);
+    renderSourceBars();
     const container = document.getElementById('archive-container');
 
     const rows = await Promise.all(globalJobs.map(async job => {
@@ -1018,19 +1108,22 @@ async function fetchArchive() {
         <div class="archive-row">
             <input type="checkbox" class="archive-check" value="${job.id}">
             <div class="archive-info">
-                <div style="font-weight:700;">${job.title}</div>
+                <div style="font-weight:700;">${job.title} ${srcChip(job)}</div>
                 <div>${job.company}</div>
+                <div style="font-size:11px; color:#767676; margin-top:4px; word-break:break-all;">src: ${job.source_file || 'legacy'}${job.imported_at ? ' · loaded ' + job.imported_at : ''}</div>
                 ${scoreBadge}
+                ${generatedInfoHtml(job)}
             </div>
             <div class="archive-actions">
                 ${job.has_pdf ? `<button class="btn-sm-ghost" onclick="window.open('${job.pdf_link}', '_blank')">PDF</button>` : ''}
                 <button class="btn-sm-ghost" onclick="window.open('${job.job_url}', '_blank')">Link</button>
+                <a href="/logs?id=${encodeURIComponent(job.id)}" target="_blank" class="btn-sm-ghost" style="text-decoration:none;">Logs</a>
             </div>
         </div>
     `;
     }));
 
-    container.innerHTML = rows.join('');
+    container.innerHTML = rows.length ? rows.join('') : `<div style="padding:20px; color:#666;">No delivered jobs${selectedSource ? ' from ' + escHtml(srcInfo(selectedSource).name) : ''}.</div>`;
 }
 
 async function smuggleTags(id) {
@@ -1085,3 +1178,230 @@ document.addEventListener('keydown', e => {
         return;
     }
 });
+
+
+// ── LIVE GENERATE PROGRESS ─────────────────────────────────────────────
+const jpState = { singleId: null, singleTimer: null, batchId: null, last: {}, clock: null };
+
+function jpEsc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function jpFmt(sec) {
+    if (sec == null || isNaN(sec)) return '';
+    sec = Math.max(0, Math.round(sec));
+    const m = Math.floor(sec / 60), s = sec % 60;
+    return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
+}
+function jpPanelHtml(p, jobId) {
+    const now = Date.now() / 1000;
+    const skew = p.server_time ? (now - p.server_time) : 0;
+    const rows = (p.stages || []).map(st => {
+        let icon = '○', color = '#999', right = '';
+        if (st.status === 'done') { icon = '✓'; color = '#2a8547'; right = jpFmt(st.seconds); }
+        else if (st.status === 'running') {
+            icon = '▶'; color = '#2557a7';
+            const live = st.started ? (now - skew - st.started) : st.seconds;
+            right = `<span class="jp-clock" data-start="${st.started || ''}" data-skew="${skew}">${jpFmt(live)}</span>`;
+        } else if (st.status === 'failed') { icon = '✗'; color = '#b71b1b'; right = jpFmt(st.seconds); }
+        else if (st.status === 'skipped') { icon = '–'; color = '#999'; right = 'skipped'; }
+        const err = (st.status === 'failed' && (st.error || p.last_error)) ?
+            `<div style="color:#b71b1b; font-size:11px; margin-left:18px;">${jpEsc(st.error || p.last_error)}</div>` : '';
+        return `<div style="display:flex; justify-content:space-between; font-size:12px; padding:2px 0; color:${color};">` +
+               `<span>${icon} ${jpEsc(st.name)}</span><span style="font-variant-numeric:tabular-nums;">${right}</span></div>${err}`;
+    }).join('');
+    const finishedTxt = p.finished ? (p.finished_status && p.finished_status !== 'ok' ? ` · ${jpEsc(p.finished_status)}` : ' · finished') : '';
+    const topErr = (p.last_error && !(p.stages || []).some(st => st.status === 'failed')) ?
+        `<div style="color:#b71b1b; font-size:11px; margin-top:4px;">${jpEsc(p.last_error)}</div>` : '';
+    return `
+      <div style="border:1px solid #d4d2d0; border-radius:8px; background:#fafafa; padding:10px 12px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong style="font-size:12px; color:#2557a7;">${p.finished ? 'GENERATE' : 'GENERATING'}${finishedTxt}</strong>
+          <a href="/logs?id=${encodeURIComponent(jobId)}" target="_blank" style="font-size:12px; color:#2557a7;">Logs</a>
+        </div>
+        ${rows}
+        <div style="border-top:1px solid #e4e2e0; margin-top:6px; padding-top:6px; font-size:12px; color:#444; display:flex; flex-wrap:wrap; gap:10px;">
+          <span>calls: ${p.calls_returned || 0}/${p.calls_sent || 0}</span>
+          <span>tokens: ${(p.total_tokens || 0).toLocaleString()}</span>
+          <span>model: ${jpEsc(p.current_model || '—')}</span>
+          <span>elapsed: <span class="jp-elapsed" data-start="${p.started_at || ''}" data-skew="${skew}" data-fixed="${p.finished ? (p.elapsed_seconds ?? '') : ''}">${jpFmt(p.elapsed_seconds)}</span></span>
+        </div>
+        ${topErr}
+      </div>`;
+}
+function jpTickClocks() {
+    const now = Date.now() / 1000;
+    document.querySelectorAll('.jp-clock').forEach(el => {
+        const st = parseFloat(el.dataset.start), skew = parseFloat(el.dataset.skew) || 0;
+        if (st) el.textContent = jpFmt(now - skew - st);
+    });
+    document.querySelectorAll('.jp-elapsed').forEach(el => {
+        if (el.dataset.fixed !== '') return;
+        const st = parseFloat(el.dataset.start), skew = parseFloat(el.dataset.skew) || 0;
+        if (st) el.textContent = jpFmt(now - skew - st);
+    });
+}
+async function jpFetch(jobId) {
+    const res = await fetch(`/api/job_progress?id=${encodeURIComponent(jobId)}`);
+    return await res.json();
+}
+function jpStartSingle(jobId, body) {
+    jpStopSingle();
+    jpState.singleId = jobId;
+    if (body) body.innerHTML = `<div id="jp-single"></div>`;
+    const tick = async () => {
+        if (jpState.singleId !== jobId) return;
+        try {
+            const p = await jpFetch(jobId);
+            const el = document.getElementById('jp-single');
+            if (el && jpState.singleId === jobId) el.innerHTML = jpPanelHtml(p, jobId);
+        } catch (e) { /* keep last panel */ }
+    };
+    tick();
+    jpState.singleTimer = setInterval(tick, 1500);
+    if (!jpState.clock) jpState.clock = setInterval(jpTickClocks, 1000);
+}
+function jpStopSingle() {
+    jpState.singleId = null;
+    if (jpState.singleTimer) clearInterval(jpState.singleTimer);
+    jpState.singleTimer = null;
+}
+async function jpBatchUpdate(jobId) {
+    const hud = document.getElementById('batch-hud');
+    if (!hud) return;
+    let box = document.getElementById('hud-progress');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'hud-progress';
+        box.style.marginTop = '10px';
+        const stats = document.getElementById('hud-stats');
+        stats.parentNode.insertBefore(box, stats.nextSibling);
+    }
+    if (!jobId) { return; }
+    try {
+        const p = await jpFetch(jobId);
+        box.innerHTML = jpPanelHtml(p, jobId);
+        if (!jpState.clock) jpState.clock = setInterval(jpTickClocks, 1000);
+    } catch (e) { /* ignore */ }
+}
+
+// ── Sources: load scrape files, remove by source, UI saves, change tracking ──
+function srcEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function srcCounts(by) {
+    if (!by) return '';
+    return Object.entries(by).map(([k, v]) => `<span class="pill-gray" style="margin-right:4px;">${srcEsc(k)} ${v}</span>`).join('');
+}
+function srcStatus(msg, err) {
+    const el = document.getElementById('sources-status');
+    el.style.display = msg ? 'block' : 'none';
+    el.style.color = err ? '#b71b1b' : '#137333';
+    el.textContent = msg || '';
+}
+async function openSources() {
+    document.getElementById('sources-modal').style.display = 'flex';
+    document.getElementById('sources-changes').style.display = 'none';
+    await refreshSources();
+}
+function closeSources() {
+    document.getElementById('sources-modal').style.display = 'none';
+    if (typeof currentView !== 'undefined') switchView(currentView);
+}
+async function refreshSources() {
+    const res = await fetch('/api/sources');
+    const d = await res.json();
+    window._srcData = d;
+    const rows = d.sources.map((s, i) => `
+        <tr style="border-top:1px solid #e4e2e0; vertical-align:top;">
+            <td style="padding:8px 6px;">
+                <strong style="word-break:break-all;">${srcEsc(s.name)}</strong> ${s.source_info ? srcChipRaw(s.source_info.name, s.source_info.color) : ''}
+                <div style="font-size:12px; color:#666;">${s.kind === 'scrape' ? `${s.file_count} jobs in file · file saved ${srcEsc(s.file_modified)}` : (s.kind === 'legacy' ? 'imported before source tracking' : 'no file on disk')}</div>
+            </td>
+            <td style="padding:8px 6px; font-size:12px;">
+                ${s.loaded ? `<div style="color:#137333; font-weight:600;">LOADED · ${s.total} jobs</div>
+                    <div style="color:#666;">${s.last_import ? 'loaded ' + srcEsc(s.last_import) : ''}</div>
+                    <div style="margin-top:4px;">${srcCounts(s.by_status)}</div>`
+                  : `<span style="color:#666;">not loaded</span>`}
+            </td>
+            <td style="padding:8px 6px; white-space:nowrap; text-align:right;">
+                ${s.kind === 'scrape' ? `<button class="btn-sm-ghost" style="border-color:#2557a7; color:#2557a7;" onclick="srcLoad(${i})">${s.loaded ? 'Load again' : 'Load'}</button>` : ''}
+                ${s.loaded && s.kind !== 'legacy' ? `<button class="btn-sm-ghost" style="border-color:#b71b1b; color:#b71b1b;" onclick="srcRemove(${i})">Remove jobs</button>` : ''}
+                <button class="btn-sm-ghost" onclick="srcChanges('${srcEsc(s.name)}')">Changes</button>
+            </td>
+        </tr>`).join('');
+    document.getElementById('sources-list').innerHTML = `<table style="width:100%; border-collapse:collapse; font-size:13px;">
+        <tr style="text-align:left; color:#595959; font-size:12px;"><th style="padding:4px 6px;">Source file</th><th style="padding:4px 6px;">In the app</th><th></th></tr>${rows}</table>`;
+    const saves = d.saves.map((s, i) => `
+        <tr style="border-top:1px solid #e4e2e0; vertical-align:top;">
+            <td style="padding:8px 6px;"><strong>${srcEsc(s.name)}</strong>
+                <div style="font-size:12px; color:#666;">saved from UI ${srcEsc(s.created_at)} · ${s.total} jobs</div></td>
+            <td style="padding:8px 6px; font-size:12px;">${srcCounts(s.counts)}</td>
+            <td style="padding:8px 6px; white-space:nowrap; text-align:right;">
+                <button class="btn-sm-ghost" style="border-color:#2557a7; color:#2557a7;" onclick="srcLoadSave(${i})">Load</button>
+                <button class="btn-sm-ghost" onclick="srcChanges('${srcEsc(s.name)}')">Changes</button>
+            </td>
+        </tr>`).join('');
+    document.getElementById('saves-list').innerHTML = d.saves.length
+        ? `<table style="width:100%; border-collapse:collapse; font-size:13px;">${saves}</table>`
+        : '<div style="font-size:13px; color:#666; padding:6px;">No UI saves yet.</div>';
+}
+async function srcLoad(i) {
+    const s = window._srcData.sources[i];
+    srcStatus(`Loading ${s.name}...`);
+    const res = await fetch('/api/sources/load', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: s.name})});
+    const d = await res.json();
+    if (d.status !== 'success') return srcStatus(`Error: ${d.reason || d.error || 'unknown'}`, true);
+    srcStatus(`${s.name}: ${d.stats.new} new, ${d.stats.skipped} already in the app (not duplicated), ${d.stats.blacklisted} blacklisted.`);
+    refreshSources();
+}
+async function srcRemove(i) {
+    const s = window._srcData.sources[i];
+    if (!confirm(`Remove all ${s.total} jobs that came from\n${s.name}?\n\n${Object.entries(s.by_status).map(([k,v]) => k + ': ' + v).join('\n')}\n\nAll other jobs stay. The removal is logged.`)) return;
+    const res = await fetch('/api/sources/remove', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: s.name})});
+    const d = await res.json();
+    if (d.status !== 'removed') return srcStatus(`Error: ${d.reason || 'unknown'}`, true);
+    srcStatus(`Removed ${d.count} jobs from ${s.name}.`);
+    refreshSources();
+}
+async function srcSave() {
+    srcStatus('Saving...');
+    const res = await fetch('/api/sources/save', {method:'POST', headers:{'Content-Type':'application/json'}, body: '{}'});
+    const d = await res.json();
+    if (d.status !== 'saved') return srcStatus(`Error: ${d.reason || 'unknown'}`, true);
+    srcStatus(`Saved ${d.total} jobs to ui-saves/${d.name}`);
+    refreshSources();
+}
+async function srcLoadSave(i) {
+    const s = window._srcData.saves[i];
+    if (!confirm(`Load ${s.name}?\n\nJobs missing from the app are added back and statuses are set back to what they were in this save. Jobs not in the save are left alone.`)) return;
+    const res = await fetch('/api/sources/load_save', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: s.name})});
+    const d = await res.json();
+    if (d.status !== 'loaded') return srcStatus(`Error: ${d.reason || 'unknown'}`, true);
+    srcStatus(`${s.name}: ${d.added} jobs added back, ${d.status_restored} statuses restored, ${d.unchanged} already matched.`);
+    refreshSources();
+}
+async function srcChanges(name) {
+    const box = document.getElementById('sources-changes');
+    box.style.display = 'block';
+    box.innerHTML = 'Loading changes...';
+    const res = await fetch('/api/sources/changes?name=' + encodeURIComponent(name));
+    const d = await res.json();
+    const sm = d.summary || {};
+    const summary = Object.entries(sm).filter(([k]) => k !== 'kind').map(([k, v]) => `<span class="pill-gray" style="margin-right:4px;">${srcEsc(k.replace(/_/g,' '))}: ${srcEsc(v)}</span>`).join('');
+    const rows = (d.rows || []).map(r => `
+        <tr style="border-top:1px solid #eee; vertical-align:top;">
+            <td style="padding:6px;">${srcEsc(r.title || r.id)}<div style="color:#666;">${srcEsc(r.company || '')}${r.source_file && sm.kind === 'ui-save' ? ' · ' + srcEsc(r.source_file) : ''}</div></td>
+            <td style="padding:6px;">${srcEsc(r.change)}</td>
+            <td style="padding:6px; white-space:nowrap;">${srcEsc(r.was || '—')} → ${srcEsc(r.now || '—')}</td>
+            <td style="padding:6px; color:#444;">${(r.events || []).map(e => `<div style="white-space:nowrap;">${srcEsc(e.ts)} · ${e.event === 'status' ? srcEsc(e.from || 'NEW') + ' → ' + srcEsc(e.to) : srcEsc(e.event)}${e.source && e.source !== 'ui' ? ' <span style="color:#888;">(' + srcEsc(e.source) + ')</span>' : ''}</div>`).join('')}</td>
+        </tr>`).join('');
+    box.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+            <h3 style="font-size:16px; margin:0;">Changes: ${srcEsc(name)}</h3>
+            <button class="btn-sm-ghost" onclick="document.getElementById('sources-changes').style.display='none'">&times;</button>
+        </div>
+        <div style="margin:8px 0;">${summary}</div>
+        <div style="max-height:40vh; overflow-y:auto; border:1px solid #e4e2e0; border-radius:6px;">
+        <table style="width:100%; border-collapse:collapse; font-size:12px;">
+            <tr style="text-align:left; color:#595959; background:#f3f2f1;"><th style="padding:6px;">Job</th><th style="padding:6px;">What</th><th style="padding:6px;">Status</th><th style="padding:6px;">History (when)</th></tr>
+            ${rows || '<tr><td colspan="4" style="padding:8px; color:#666;">No jobs.</td></tr>'}
+        </table></div>`;
+}

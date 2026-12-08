@@ -1,0 +1,83 @@
+{
+  "version": "1.0.0",
+  "name": "",
+  "description": "",
+  "deck": [
+    {
+      "uid": "card-1-1796693512396",
+      "modelId": "openrouter/free",
+      "modelName": "Free Models Router",
+      "provider": "openrouter",
+      "providerLabel": "OpenRouter",
+      "tier": "free"
+    }
+  ],
+  "stages": [
+    {
+      "stageName": "distiller",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "introbeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "planbeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "outrobeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "nexus",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "spark",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "falcon",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "eagle",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "drafter",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "scout",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "oc",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "olc",
+      "pinnedModels": [],
+      "useDeck": true
+    }
+  ],
+  "pipeline": {
+    "mode": "sequential",
+    "workers": 1,
+    "timeout": 180,
+    "maxRetries": 10
+  }
+}

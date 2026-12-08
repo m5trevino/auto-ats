@@ -1,13 +1,13 @@
 """
 llm_adapter.py — TurnKey SDK adapter for auto-ATS.
 
-Replaces the raw HTTP LLM caller in strike_handler.py with the TurnKey SDK.
+Replaces the raw HTTP LLM caller in the removed prompt pipeline with the TurnKey SDK.
 Falls back to the original _fallback_call if SDK is unavailable.
 
 Usage:
     from auto_ats_profiles.llm_adapter import call_turnkey
     
-    # In strike_handler.py, replace call_llm with:
+    # Gateway client for tool-calling stages:
     # return call_turnkey(stage_name, prompt, temperature=temp)
 """
 
@@ -23,6 +23,19 @@ _PROJECT_ROOT = os.path.normpath(os.path.join(os.path.dirname(__file__), ".."))
 _DEFAULT_PROFILE = os.path.join(_PROJECT_ROOT, "auto_ats_profiles", "auto-ats.json")
 
 
+def _selected_profile() -> str:
+    """Selected Turn Key profile (env AUTOATS_TURNKEY_PROFILE, else the shared
+    state file written by launcher.sh / the web UI), else the built-in default.
+    Only chooses which profile JSON is loaded."""
+    try:
+        if _PROJECT_ROOT not in sys.path:
+            sys.path.insert(0, _PROJECT_ROOT)
+        from turnkey_profile_select import resolve_profile
+        return resolve_profile(_DEFAULT_PROFILE) or _DEFAULT_PROFILE
+    except Exception:
+        return _DEFAULT_PROFILE
+
+
 def _try_import_sdk():
     """Try importing the TurnKey SDK. Returns None if not available."""
     try:
@@ -33,7 +46,7 @@ def _try_import_sdk():
 
 
 def _fallback_call(prompt: str, temperature: float = 0.7) -> str:
-    """Original _call_llm logic from strike_handler.py — raw HTTP to provider config."""
+    """Original _call_llm logic from the removed prompt pipeline — raw HTTP to provider config."""
     cfg = {
         "url": os.getenv("FREELLM_URL", "http://localhost:3001/v1"),
         "api_key": os.getenv("FREELLM_API_KEY", ""),
@@ -166,7 +179,7 @@ def call_turnkey(
         stage_name: Agent name (TB-101, TB-100, etc.) — used as SDK stage
         prompt: The full prompt text to send to the model
         temperature: Model temperature (0.0–1.0)
-        profile_path: Path to TurnKey profile JSON (defaults to auto-ats.json)
+        profile_path: Path to TurnKey profile JSON (defaults to the selected profile, else auto-ats.json)
     
     Returns:
         Raw string response from the model
@@ -176,7 +189,7 @@ def call_turnkey(
         Exception: If all retries exhausted and no fallback available
     """
     if profile_path is None:
-        profile_path = _DEFAULT_PROFILE
+        profile_path = _selected_profile()
 
     # Try TurnKey SDK first
     SDK = _try_import_sdk()
@@ -198,10 +211,10 @@ def call_turnkey(
 
 
 def call_llm(stage_name: str, model: str = "auto", temperature: float = 0.7) -> str:
-    """Drop-in replacement for strike_handler.call_llm.
+    """Drop-in replacement for the removed prompt pipeline call_llm.
     
     Uses stage_name as the SDK stage. Falls back to raw HTTP on failure.
-    This function is designed to replace call_llm in strike_handler.py without
+    This function is designed to replace call_llm in the removed prompt pipeline without
     changing its signature or behavior.
     
     Args:

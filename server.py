@@ -36,15 +36,23 @@ for p in (_PROJECT_ROOT, _PIPELINE_SCRIPTS):
 try:
     import migration_engine
     import pdf_engine
-    from strike_handler import execute_strike, get_db, sanitize_filename, get_target_dir
     from ats_scorer import ATSScorer
     from job_import import add_job, import_jobs
 except ImportError as e:
     print(f"[!] CRITICAL ENGINE IMPORT ERROR: {e}")
 
+PIPELINE_REMOVED = "prompt pipeline removed — use soma machine-talk DB"
+
 load_dotenv()
 
 app = Flask(__name__, static_folder='static', template_folder='templates')
+
+import sources as _sources
+app.register_blueprint(_sources.bp)
+try:
+    _sources.ensure_schema()
+except Exception as _e:
+    print(f"[!] sources schema: {_e}")
 
 # --- CONFIGURATION ---
 DB_FILE = 'jobs.db'
@@ -202,6 +210,8 @@ def list_profiles():
             label = "Matthew Trevino"
 
         lower = path.lower()
+        if "jr" in lower and "jr" not in label.lower():
+            label = "Matthew Trevino Jr."
         if "jr" in lower:
             short = "Matt Jr"
         elif lower.endswith("master.txt"):
@@ -227,9 +237,15 @@ def list_cities():
         where = "WHERE status IN ('DENIED','AUTO_DENIED')"
     elif status_filter == 'DELIVERED':
         where = "WHERE status='DELIVERED'"
+    params = []
+    src_filter = _source_list_arg()
+    if src_filter:
+        cond = f"COALESCE(NULLIF(source,''),'unknown') IN ({','.join('?' for _ in src_filter)})"
+        where = (where + " AND " + cond) if where else ("WHERE " + cond)
+        params = list(src_filter)
     rows = conn.execute(
         f"SELECT COALESCE(NULLIF(TRIM(city),''),'Unknown') AS city, COUNT(*) AS n "
-        f"FROM jobs {where} GROUP BY city ORDER BY n DESC"
+        f"FROM jobs {where} GROUP BY city ORDER BY n DESC", params
     ).fetchall()
     conn.close()
     return jsonify([{"city": r["city"], "count": r["n"]} for r in rows])
@@ -285,6 +301,20 @@ def list_models():
         {"id": "qwen/qwen3-32b", "note": "Qwen3 32B"},
     ])
 
+def _source_list_arg():
+    """?source=indeed or ?source=indeed,honest -> ['indeed','honest'] ('' / 'all' -> [])."""
+    raw = (request.args.get('source') or '').strip().lower()
+    if not raw or raw == 'all':
+        return []
+    return [_sources.slugify_source(x) for x in raw.split(',') if x.strip()]
+
+
+def _job_source(row):
+    keys = row.keys()
+    s = row['source'] if 'source' in keys else None
+    return s or 'unknown'
+
+
 @app.route('/api/jobs')
 def jobs():
     status_filter = request.args.get('status', 'NEW')
@@ -292,7 +322,12 @@ def jobs():
     city_filter = (request.args.get('city') or '').strip()
     sort_by = (request.args.get('sort') or '').strip().lower()
     conn = get_db()
-    query = "SELECT id, title, company, city, pay_fmt, date_posted, score, status, raw_json FROM jobs WHERE 1=1"
+    _ensure_generated_at_column(conn)
+    try:
+        _sources.backfill_sources(conn)  # no-op unless some job has no source yet
+    except Exception:
+        pass
+    query = "SELECT * FROM jobs WHERE 1=1"
 
     if status_filter == 'NEW':
         query += " AND (status IS NULL OR status = 'NEW')"
@@ -316,6 +351,10 @@ def jobs():
     if city_filter:
         query += " AND city = ?"
         params.append(city_filter)
+    src_filter = _source_list_arg()
+    if src_filter:
+        query += f" AND COALESCE(NULLIF(source,''),'unknown') IN ({','.join('?' for _ in src_filter)})"
+        params.extend(src_filter)
 
     if sort_by == 'city':
         query += " ORDER BY city ASC, score DESC"
@@ -350,14 +389,32 @@ def jobs():
             raw_data = json.loads(r['raw_json'])
             job_url = raw_data.get('url') or raw_data.get('link') or raw_data.get('jobUrl') or '#'
 
+            extra = {}
+            if r['status'] == 'DELIVERED':
+                gen = r['generated_at'] if 'generated_at' in r.keys() else None
+                meta, meta_dir = _read_run_meta(r['id'], r['title'], r['company'])
+                if not gen and meta:
+                    gen = meta.get('generated_at')
+                if not gen:
+                    gen = _newest_mtime_iso(meta_dir)
+                extra = {"generated_at": gen,
+                         "model_calls": (meta or {}).get('model_calls'),
+                         "total_tokens": (meta or {}).get('total_tokens'),
+                         "models_used": (meta or {}).get('models_used')}
             out.append({
+                **extra,
                 "id": r['id'], "title": r['title'], "company": r['company'],
                 "city": r['city'], "pay": r['pay_fmt'], "freshness": r['date_posted'],
                 "score": r['score'], "status": r['status'],
                 "has_ai": has_ai, "has_pdf": has_pdf,
                 "pdf_link": pdf_web_path if has_pdf else None,
                 "job_url": job_url,
-                "safe_title": safe_title
+                "safe_title": safe_title,
+                "source_file": (r['source_file'] if 'source_file' in r.keys() else None) or 'legacy',
+                "source": _job_source(r),
+                "source_name": _sources.source_meta(_job_source(r))["name"],
+                "source_color": _sources.source_meta(_job_source(r))["color"],
+                "imported_at": r['imported_at'] if 'imported_at' in r.keys() else None
             })
         return jsonify(out)
     except Exception as e:
@@ -443,6 +500,7 @@ def deny_batch():
     ids = body.get("ids") or []
     deny_all = bool(body.get("all"))
     city = (body.get("city") or "").strip()
+    source = _sources.slugify_source(body.get("source")) if body.get("source") not in (None, "", "all") else ""
 
     conn = get_db()
     try:
@@ -452,6 +510,9 @@ def deny_batch():
             if city:
                 query += " AND city = ?"
                 params.append(city)
+            if source:
+                query += " AND COALESCE(NULLIF(source,''),'unknown') = ?"
+                params.append(source)
             cur = conn.execute(query, params)
         elif ids:
             placeholders = ",".join("?" for _ in ids)
@@ -519,7 +580,7 @@ def list_scrapes():
     """List scraped job dataset files with record counts so the UI can let
     the user pick WHICH files to sync instead of importing everything.
 
-    Scans the project root AND indeed-scrapes/ (where the Apify exports land).
+    Scans the project root, indeed-scrapes/ and scrapes/<source>/ (recursive).
     Only returns files that actually look like job datasets.
     """
     exclude_names = {
@@ -532,6 +593,8 @@ def list_scrapes():
     candidates.extend(glob.glob("*.json"))
     candidates.extend(glob.glob("indeed-scrapes/*.json"))
     candidates.extend(glob.glob("scrapes/*.json"))
+    # scrapes/<source>/*.json — the sub-folder name is the job source (any folder name works)
+    candidates.extend(glob.glob(os.path.join("scrapes", "**", "*.json"), recursive=True))
 
     out = []
     seen = set()
@@ -564,6 +627,7 @@ def list_scrapes():
                 "name": base,
                 "count": len(records),
                 "size_kb": round(os.path.getsize(f) / 1024, 1),
+                "source": _sources.source_from_path(f),
             })
         except Exception:
             continue
@@ -716,6 +780,10 @@ def tm_save():
                         "url": url,
                         "datePublished": datetime.now().isoformat(),
                     }
+                if source and source.lower() != "unknown":
+                    normalized["source"] = source
+                elif "indeed.com" in url:
+                    normalized["source"] = "indeed"
                 result = add_job(normalized)
                 if result["status"] == "added":
                     imported += 1
@@ -814,35 +882,116 @@ def get_scores():
 
     return jsonify(result)
 
+def _ensure_generated_at_column(conn):
+    """Idempotent: add jobs.generated_at if it is missing."""
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(jobs)").fetchall()]
+    if 'generated_at' not in cols:
+        conn.execute("ALTER TABLE jobs ADD COLUMN generated_at TEXT")
+        conn.commit()
+
+
+def _resume_is_empty(r):
+    if not isinstance(r, dict):
+        return True
+    return not (str(r.get('name') or '').strip() or r.get('experience') or r.get('skills'))
+
+
+def _newest_mtime_iso(t_dir):
+    try:
+        times = [os.path.getmtime(os.path.join(t_dir, f)) for f in os.listdir(t_dir)]
+    except OSError:
+        return None
+    if not times:
+        return None
+    return datetime.fromtimestamp(max(times)).isoformat(timespec='seconds')
+
+
+def _read_run_meta(job_id, title, company):
+    """run_meta.json from the job's target dir (title-based, or the older job_<id> dir)."""
+    for t_dir in (get_target_dir(job_id, title, company), f"targets/job_{job_id}_{job_id}"):
+        mp = os.path.join(t_dir, "run_meta.json")
+        if os.path.exists(mp):
+            try:
+                with open(mp, encoding='utf-8') as f:
+                    return json.load(f), t_dir
+            except Exception:
+                pass
+    return None, get_target_dir(job_id, title, company)
+
+
+def _process_one_job(job_id, model=None, temp=0.3, resume_file=None, force=False):
+    """Generate one tailored resume through the per-job Soma DB + tool-call pipeline."""
+    job_id = str(job_id)
+    conn = get_db()
+    row = conn.execute("SELECT raw_json, title, company FROM jobs WHERE id=?", (job_id,)).fetchone()
+    conn.close()
+    if not row:
+        return {"status": "error", "error": "job not found"}
+    try:
+        jd_text = (json.loads(row['raw_json']).get('description') or {}).get('text', '') or ""
+    except Exception:
+        jd_text = row['raw_json'] or ""
+
+    master_path = resume_file if resume_file and os.path.exists(resume_file) else "master.txt"
+    if not os.path.exists(master_path):
+        return {"status": "error", "error": f"master resume not found: {master_path}"}
+
+    # Same directory the Vault and /api/jobs look in.
+    target_dir = get_target_dir(job_id, row['title'], row['company'])
+    os.makedirs(target_dir, exist_ok=True)
+    jd_path = os.path.join(target_dir, "jd.txt")
+    with open(jd_path, "w", encoding='utf-8') as f:
+        f.write(jd_text)
+
+    cmd = [sys.executable, "soma_db_runner.py",
+           "--job-id", job_id, "--title", row['title'] or job_id, "--company", row['company'] or "Unknown",
+           "--master", master_path, "--jd", jd_path, "--out", target_dir]
+    try:
+        import job_trace
+        job_trace.reset(job_id)
+    except Exception:
+        pass
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=_PROJECT_ROOT)
+    meta_path = os.path.join(target_dir, "run_meta.json")
+    out_path = os.path.join(target_dir, "soma_output.json")
+    if proc.returncode != 0 or not os.path.exists(meta_path) or not os.path.exists(out_path):
+        _trace_server_error(job_id, "db pipeline failed: " + (proc.stderr or proc.stdout)[-400:])
+        return {"status": "error", "error": "db pipeline failed",
+                "detail": (proc.stderr or proc.stdout)[-800:]}
+    with open(out_path, encoding='utf-8') as f:
+        soma_out = json.load(f)
+    with open(meta_path, encoding='utf-8') as f:
+        meta = json.load(f)
+    meta["resume_file"] = master_path
+    with open(meta_path, "w", encoding='utf-8') as f:
+        json.dump(meta, f, indent=2, ensure_ascii=False)
+
+    if _resume_is_empty(soma_out.get("structured_resume")):
+        return {"status": "error", "error": "empty resume output", "target_dir": target_dir,
+                "run_meta": meta}
+
+    generated_at = meta.get("generated_at") or datetime.now().isoformat(timespec='seconds')
+    conn = get_db()
+    _ensure_generated_at_column(conn)
+    conn.execute("UPDATE jobs SET status='DELIVERED', generated_at=? WHERE id=?", (generated_at, job_id))
+    conn.commit()
+    conn.close()
+
+    return {"status": "success", "target_dir": target_dir,
+            "baseline_score": meta.get("baseline_score"), "final_score": meta.get("final_score"),
+            "improvement": meta.get("improvement"), "generated_at": generated_at,
+            "db_path": meta.get("db_path"), "model_calls": meta.get("model_calls"),
+            "total_tokens": meta.get("total_tokens"), "soma_output": soma_out}
+
+
 @app.route('/api/process_job', methods=['POST'])
 def process_job():
-    """Run the hardened 6-strike pipeline for a job and return scores."""
-    session_id = f"STRIKE_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}"
-    res = execute_strike(
-        job_id=request.json['id'],
-        model=request.json.get('model'),
-        temp=request.json.get('temp', 0.3),
-        session_id=session_id,
-        prompt_override=request.json.get('prompt_override'),
-        resume_file=request.json.get('resume_file'),
-        force=request.json.get('force', False)
-    )
-    # Enrich response with score data when available
-    if res.get("status") == "success" and res.get("target_dir"):
-        try:
-            baseline_path = os.path.join(res["target_dir"], "baseline_score.json")
-            final_path = os.path.join(res["target_dir"], "final_score.json")
-            if os.path.exists(baseline_path):
-                with open(baseline_path, 'r', encoding='utf-8') as f:
-                    res["baseline_score"] = json.load(f).get("score")
-            if os.path.exists(final_path):
-                with open(final_path, 'r', encoding='utf-8') as f:
-                    final_data = json.load(f)
-                    res["final_score"] = final_data.get("score")
-                    res["improvement"] = final_data.get("improvement")
-        except Exception as e:
-            print(f"[!] Could not read score artifacts: {e}")
-
+    """Run the soma machine-talk chain for a job and return scores."""
+    body = request.json or {}
+    res = _process_one_job(
+        job_id=body.get('id'), model=body.get('model'),
+        temp=body.get('temp', 0.3), resume_file=body.get('resume_file'),
+        force=body.get('force', False))
     if res.get("status") == "success":
         update_history('sent_to_groq')
     return jsonify(res)
@@ -886,27 +1035,16 @@ def _run_batch(job_ids, model, temp, resume_file, prompt_override, force):
         if BATCH_STATE["cancel"]:
             break
         conn = get_db()
-        row = conn.execute("SELECT title, company FROM jobs WHERE id=?", (jid,)).fetchone()
+        row = conn.execute("SELECT title, company FROM jobs WHERE id=?", (str(jid),)).fetchone()
         conn.close()
-        label = f"{row['title']} — {row['company']}" if row else jid
+        label = f"{row['title']} — {row['company']}" if row else str(jid)
         BATCH_STATE["current"] = label
         BATCH_STATE["current_id"] = jid
         try:
-            res = execute_strike(
-                job_id=jid, model=model, temp=temp,
-                session_id=f"BATCH_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}",
-                prompt_override=prompt_override, resume_file=resume_file, force=force,
-            )
+            res = _process_one_job(jid, model=model, temp=temp,
+                                   resume_file=resume_file, force=force)
             ok = res.get("status") == "success"
-            score = None
-            if ok and res.get("target_dir"):
-                try:
-                    fp = os.path.join(res["target_dir"], "final_score.json")
-                    if os.path.exists(fp):
-                        with open(fp, encoding="utf-8") as fh:
-                            score = json.load(fh).get("score")
-                except Exception:
-                    pass
+            score = res.get("final_score")
             BATCH_STATE["results"].append({
                 "id": jid, "label": label, "status": "ok" if ok else "failed",
                 "score": score, "error": res.get("error"),
@@ -946,6 +1084,333 @@ def process_batch():
     )
     t.start()
     return jsonify({"status": "started", "total": len(ids)})
+
+
+# -- Turn Key profile selection (which profile JSON gets loaded; nothing else) --
+import turnkey_profile_select as _tkps
+
+
+@app.route('/api/turnkey_profiles')
+def turnkey_profiles():
+    sel = _tkps.resolve_profile(None)
+    return jsonify({
+        "profiles": _tkps.list_profiles(),
+        "selected": os.path.basename(sel) if sel else None,
+        "source": _tkps.selection_source(),
+        "env_override": bool(os.environ.get(_tkps.ENV_VAR)),
+        "dir": str(_tkps.PROFILES_DIR),
+    })
+
+
+@app.route('/api/turnkey_profile', methods=['GET', 'POST'])
+def turnkey_profile():
+    if request.method == 'POST':
+        body = request.get_json(silent=True) or {}
+        try:
+            target = _tkps.save_selection(body.get('file') or request.form.get('file', ''))
+        except ValueError as e:
+            return jsonify({"status": "error", "reason": str(e)}), 400
+        return jsonify({"status": "saved", "selected": target.name,
+                        "env_override": bool(os.environ.get(_tkps.ENV_VAR))})
+    sel = _tkps.resolve_profile(None)
+    return jsonify({"selected": os.path.basename(sel) if sel else None,
+                    "path": sel, "source": _tkps.selection_source()})
+
+
+# ── Live progress + raw call logs (read-only) ───────────────────────────────
+import time as _time
+import job_trace as _jt
+
+
+def _trace_server_error(job_id, message):
+    jid = _jt.safe_job_id(job_id)
+    if not jid:
+        return
+    _jt.set_job(jid)
+    _jt.event("error", message=str(message)[:500], source="server")
+    _jt.event("finished", status="error")
+
+
+def _job_title(job_id):
+    try:
+        conn = get_db()
+        row = conn.execute("SELECT title, company FROM jobs WHERE id=?", (str(job_id),)).fetchone()
+        conn.close()
+        if row:
+            return row["title"] or "", row["company"] or ""
+    except Exception:
+        pass
+    return "", ""
+
+
+def _find_run_meta(job_id):
+    for d in glob.glob(os.path.join(_PROJECT_ROOT, "targets", "*")):
+        if os.path.basename(d).endswith("_" + str(job_id)):
+            mp = os.path.join(d, "run_meta.json")
+            if os.path.exists(mp):
+                try:
+                    with open(mp, encoding="utf-8") as f:
+                        return json.load(f)
+                except Exception:
+                    return None
+    return None
+
+
+def _ledger_stage_times(job_id):
+    """Fallback for runs before progress.jsonl existed: stage completion times from the DB ledger (UTC)."""
+    db = os.path.join(_PROJECT_ROOT, "jobs", str(job_id), "resume.db")
+    if not os.path.exists(db):
+        return []
+    out = []
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        rows = con.execute("SELECT ledger_id, from_agent, to_agent, ts FROM pipeline_ledger ORDER BY ledger_id").fetchall()
+        con.close()
+    except Exception:
+        return []
+    ats = 0
+    from datetime import timezone
+    for _lid, frm, to, ts in rows:
+        name = to
+        if to == "ATS_SCORER":
+            ats += 1
+            name = "ATS_SCORER:baseline" if ats == 1 else "ATS_SCORER:final"
+        if name in ("GENESIS",) or frm == "GENESIS":
+            continue
+        try:
+            t = datetime.strptime(ts, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
+        except Exception:
+            continue
+        out.append({"stage": name, "t": t})
+    return out
+
+
+@app.route('/api/job_progress')
+def api_job_progress():
+    jid = _jt.safe_job_id(request.args.get("id"))
+    if not jid:
+        return jsonify({"error": "bad id"}), 400
+    events = _jt.read_jsonl(_jt.job_dir(jid) / "progress.jsonl")
+    plan = list(_jt.DEFAULT_STAGES)
+    stages = {}
+    order = []
+    calls_sent = calls_returned = 0
+    total_tokens = 0
+    current_model = None
+    last_error = None
+    finished = False
+    finished_status = None
+    start_t = None
+    end_t = None
+    for e in events:
+        t = e.get("t")
+        kind = e.get("event")
+        if start_t is None and t:
+            start_t = t
+        if kind == "plan" and isinstance(e.get("stages"), list) and e["stages"]:
+            plan = e["stages"]
+        elif kind == "stage_start":
+            st = e.get("stage")
+            if st not in stages:
+                order.append(st)
+            stages[st] = {"name": st, "status": "running", "started": t}
+        elif kind == "stage_done":
+            st = e.get("stage")
+            d = stages.setdefault(st, {"name": st})
+            if st not in order:
+                order.append(st)
+            d["status"] = "failed" if e.get("status") == "failed" else ("skipped" if e.get("status") == "skipped" else "done")
+            d["ended"] = t
+            d["seconds"] = round((e.get("ms") or 0) / 1000, 1)
+        elif kind == "call_sent":
+            calls_sent += 1
+        elif kind == "call_done":
+            calls_returned += 1
+            total_tokens += int(e.get("tokens") or 0)
+            if e.get("model"):
+                current_model = e.get("model")
+        elif kind == "error":
+            last_error = e.get("message")
+            st = e.get("stage")
+            if st and st in stages and stages[st]["status"] == "running":
+                stages[st]["status"] = "failed"
+                stages[st]["error"] = last_error
+        elif kind == "finished":
+            finished = True
+            finished_status = e.get("status")
+            end_t = t
+    source = "progress"
+    if not events:
+        # older run: rebuild from ledger + run_meta
+        led = _ledger_stage_times(jid)
+        if led:
+            source = "ledger"
+            prev = None
+            for item in led:
+                st = item["stage"]
+                d = {"name": st, "status": "done", "ended": item["t"]}
+                if prev is not None:
+                    d["seconds"] = round(item["t"] - prev, 1)
+                stages[st] = d
+                order.append(st)
+                prev = item["t"]
+            start_t = led[0]["t"]
+            end_t = led[-1]["t"]
+            finished = True
+        meta = _find_run_meta(jid)
+        if meta:
+            calls_sent = calls_returned = int(meta.get("model_calls") or 0)
+            total_tokens = int(meta.get("total_tokens") or 0)
+            mu = meta.get("models_used") or []
+            current_model = mu[-1] if mu else None
+            finished = True
+    stage_list = []
+    names = list(plan)
+    for st in order:
+        if st not in names:
+            names.append(st)
+    current_stage = None
+    for st in names:
+        d = stages.get(st, {"name": st, "status": "pending"})
+        if d.get("status") == "running":
+            current_stage = st
+            if d.get("started"):
+                d["seconds"] = round(_time.time() - d["started"], 1)
+        stage_list.append(d)
+    now = _time.time()
+    elapsed = None
+    if start_t:
+        elapsed = round((end_t if (finished and end_t) else now) - start_t, 1)
+    if finished and current_stage is None:
+        pass
+    return jsonify({
+        "job_id": jid,
+        "current_stage": current_stage,
+        "stages": stage_list,
+        "calls_sent": calls_sent,
+        "calls_returned": calls_returned,
+        "current_model": current_model,
+        "total_tokens": total_tokens,
+        "elapsed_seconds": elapsed,
+        "started_at": start_t,
+        "last_error": last_error,
+        "finished": finished,
+        "finished_status": finished_status,
+        "source": source,
+        "server_time": now,
+    })
+
+
+def _iso_local(t):
+    try:
+        return datetime.fromtimestamp(float(t)).isoformat(timespec="seconds")
+    except Exception:
+        return None
+
+
+@app.route('/api/job_logs')
+def api_job_logs():
+    jid = _jt.safe_job_id(request.args.get("id"))
+    if not jid:
+        return jsonify({"error": "bad id"}), 400
+    jd = _jt.job_dir(jid)
+    progress = _jt.read_jsonl(jd / "progress.jsonl")
+    calls = _jt.read_jsonl(jd / "calls.jsonl")
+    timeline = []
+    for e in progress:
+        if e.get("event") in ("queued", "plan", "call_sent", "call_done"):
+            continue
+        timeline.append({
+            "kind": "stage",
+            "event": e.get("event"),
+            "stage": e.get("stage"),
+            "t": e.get("t"),
+            "local_time": _iso_local(e.get("t")),
+            "status": e.get("status"),
+            "ms": e.get("ms"),
+            "message": e.get("message"),
+        })
+    call_items = []
+    for c in calls:
+        item = dict(c)
+        item["kind"] = "call"
+        item["local_time"] = _iso_local(c.get("t"))
+        call_items.append(item)
+    source = "calls.jsonl"
+    if not call_items:
+        meta = _find_run_meta(jid)
+        if meta and meta.get("calls"):
+            source = "run_meta.json (older run: no raw response saved)"
+            for c in meta["calls"]:
+                call_items.append({
+                    "kind": "call", "stage": c.get("stage"), "model": c.get("model"),
+                    "prompt_tokens": c.get("prompt_tokens"), "completion_tokens": c.get("completion_tokens"),
+                    "total_tokens": c.get("total_tokens"), "latency_ms": c.get("latency_ms"),
+                    "tool_name": c.get("tool_name"), "tool_call": c.get("tool_call"),
+                    "result": "tool_call_ok" if c.get("tool_call") else "no_tool_call",
+                })
+        if not timeline:
+            led = _ledger_stage_times(jid)
+            for item in led:
+                timeline.append({"kind": "stage", "event": "stage_done", "stage": item["stage"],
+                                 "t": item["t"], "local_time": _iso_local(item["t"]), "status": "ok"})
+    entries = timeline + call_items
+    entries.sort(key=lambda x: (x.get("t") is None, x.get("t") or 0))
+    total_tokens = sum(int(c.get("total_tokens") or 0) for c in call_items)
+    tokens_in = sum(int(c.get("prompt_tokens") or 0) for c in call_items)
+    tokens_out = sum(int(c.get("completion_tokens") or 0) for c in call_items)
+    call_ms = sum(int(c.get("latency_ms") or 0) for c in call_items)
+    failures = [c for c in call_items if c.get("error") or c.get("result") in ("no_tool_call", "schema_retry")]
+    stage_errors = [e for e in timeline if e.get("event") == "error"]
+    running = any(e.get("event") == "stage_start" for e in progress) and not any(e.get("event") == "finished" for e in progress)
+    ts_all = [x.get("t") for x in entries if x.get("t")]
+    wall = round(max(ts_all) - min(ts_all), 1) if len(ts_all) >= 2 else None
+    title, company = _job_title(jid)
+    return jsonify(_jt.redact({
+        "job_id": jid, "title": title, "company": company,
+        "entries": entries,
+        "summary": {
+            "calls": len(call_items),
+            "total_tokens": total_tokens,
+            "tokens_in": tokens_in,
+            "tokens_out": tokens_out,
+            "call_seconds": round(call_ms / 1000, 1),
+            "wall_seconds": wall,
+            "failures": len(failures) + len(stage_errors),
+        },
+        "running": running,
+        "source": source,
+    }))
+
+
+@app.route('/api/log_jobs')
+def api_log_jobs():
+    ids = set()
+    base = os.path.join(_PROJECT_ROOT, "jobs")
+    if os.path.isdir(base):
+        for name in os.listdir(base):
+            d = os.path.join(base, name)
+            if os.path.isdir(d) and _jt.safe_job_id(name) and (
+                    os.path.exists(os.path.join(d, "resume.db")) or os.path.exists(os.path.join(d, "progress.jsonl"))):
+                ids.add(name)
+    out = []
+    for jid in ids:
+        title, company = _job_title(jid)
+        d = _jt.job_dir(jid)
+        mt = 0
+        for n in ("calls.jsonl", "progress.jsonl", "resume.db"):
+            p = d / n
+            if p.exists():
+                mt = max(mt, p.stat().st_mtime)
+        out.append({"id": jid, "title": title, "company": company, "mtime": mt,
+                    "when": _iso_local(mt)})
+    out.sort(key=lambda x: x["mtime"], reverse=True)
+    return jsonify(out)
+
+
+@app.route('/logs')
+def logs_page():
+    return send_from_directory('static/camouflage', 'logs.html')
 
 
 @app.route('/')

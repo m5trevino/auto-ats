@@ -18,6 +18,66 @@ import re
 import sqlite3
 import sys
 import time
+
+
+# ── TurnKey LLM adapter ─────────────────────────────────────────────────────
+# Wraps the TurnKey SDK so the dendrites' `llm_client.call(stage, messages)`
+# contract is satisfied. Stages are defined in autoats_profile.json; the deck
+# rotates models per stage (or pins if configured).
+class _TurnKeyResponse:
+    def __init__(self, content, model_id, prompt_tokens, completion_tokens):
+        self.content = content
+        self.model_id = model_id
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
+        self.total_tokens = prompt_tokens + completion_tokens
+
+
+class TurnKeyLLM:
+    """LLMClient-compatible adapter over the TurnKey SDK (engine deck rotation)."""
+
+    def __init__(self, profile_path=None):
+        if "/home/flintx/turn-key" not in sys.path:
+            sys.path.insert(0, "/home/flintx/turn-key")
+        from turnkey.sdk import SDK
+        if profile_path is None:
+            _default = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                    "autoats_profile.json")
+            try:
+                from turnkey_profile_select import resolve_profile
+                profile_path = resolve_profile(_default) or _default
+            except Exception:
+                profile_path = _default
+        self._profile_path = profile_path
+        self._sdk = SDK(profile_path=profile_path)
+
+    def call(self, stage, messages, **kwargs):
+        # The free/cheap engine models are slow and occasionally fail transiently.
+        # A fresh SDK resets the per-session deck breaker, so retry with a clean
+        # client on failure (up to 3 attempts) before giving up.
+        from turnkey.sdk import SDK
+        last_exc = None
+        for attempt in range(3):
+            try:
+                result = self._sdk.run_stage(stage, messages)
+                choices = result.get("choices", [])
+                content = ""
+                if choices:
+                    content = (choices[0].get("message", {}) or {}).get("content", "") or ""
+                usage = result.get("usage", {}) or {}
+                return _TurnKeyResponse(
+                    content=content,
+                    model_id=result.get("model", "unknown"),
+                    prompt_tokens=usage.get("prompt_tokens", 0),
+                    completion_tokens=usage.get("completion_tokens", 0),
+                )
+            except Exception as exc:
+                last_exc = exc
+                self._sdk = SDK(profile_path=self._profile_path)  # reset breaker
+        raise last_exc
+
+    def chat(self, messages, **kwargs):
+        return self.call("classifier", messages, **kwargs)
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -630,7 +690,16 @@ def run_soma_chain(conn: sqlite3.Connection, job_id: int, resume_text: str,
     from mt.classifier import ClassifierDendrite, build_resume_from_sections
     from mt.integrator import IntegratorDendrite
     from mt.retrograde import RetrogradeDendrite
-    
+
+    # Build the TurnKey LLM client (engine deck rotation) unless one was given.
+    if llm_client is None:
+        try:
+            llm_client = TurnKeyLLM()
+            print(f"  [TurnKey] LLM client ready (stages: classifier/integrator/retrograde)")
+        except Exception as e:
+            print(f"  [!] TurnKey init failed ({e}); falling back to heuristic")
+            llm_client = None
+
     start = time.monotonic()
     chain_metrics = {}
     
@@ -656,7 +725,7 @@ def run_soma_chain(conn: sqlite3.Connection, job_id: int, resume_text: str,
     # ─── STAGE 2: Classifier ───
     print("[→] Stage 2: CLASSIFIER (prose → structured sections)")
     try:
-        classifier = ClassifierDendrite(llm_client=None)  # heuristic fallback
+        classifier = ClassifierDendrite(llm_client=llm_client)
         classified = classifier.run(resume_clean.cleaned_text, jd_clean.cleaned_text)
         resume_sections = classified.get("resume_sections", [])
         jd_sections = classified.get("jd_sections", [])
@@ -680,7 +749,7 @@ def run_soma_chain(conn: sqlite3.Connection, job_id: int, resume_text: str,
     # ─── STAGE 3: Integrator (JD Recon) ───
     print("[→] Stage 3: INTEGRATOR (structured sections → JD recon)")
     try:
-        integrator = IntegratorDendrite(llm_client=None)  # heuristic fallback
+        integrator = IntegratorDendrite(llm_client=llm_client)
         jd_recon = integrator.run(resume_sections, jd_clean.cleaned_text)
         chain_metrics["integrator"] = {
             "hard_skills_count": len(jd_recon.get("hard_skills", [])),
@@ -703,7 +772,7 @@ def run_soma_chain(conn: sqlite3.Connection, job_id: int, resume_text: str,
     # ─── STAGE 4: Retrograde (Implied Skills) ───
     print("[→] Stage 4: RETROGRADE (implied skills inference)")
     try:
-        retrograde = RetrogradeDendrite(llm_client=None)  # heuristic fallback
+        retrograde = RetrogradeDendrite(llm_client=llm_client)
         implied = retrograde.run(resume_sections, jd_recon, resume_clean.cleaned_text)
         implied_skills = implied.get("implied_skills", [])
         chain_metrics["retrograde"] = {
@@ -874,34 +943,6 @@ def main():
             with open(args.output, "w") as f:
                 f.write(output)
             print(f"[✓] SOMA chain complete. Output: {args.output}")
-        else:
-            print(output)
-        
-    elif args.command == "build-resume":
-        from mt.receptor import clean as receptor_clean
-        from mt.classifier import ClassifierDendrite, build_resume_from_sections
-        
-        with open(args.input) as f:
-            resume_text = f.read()
-        clean = receptor_clean(resume_text)
-        classifier = ClassifierDendrite(llm_client=None)
-        classified = classifier.run(clean.cleaned_text, "")
-        structured = build_resume_from_sections(classified.get("resume_sections", []))
-        structured["_chain_metrics"] = {
-            "compression": clean.compression_ratio,
-            "sections_found": clean.sections_found,
-            "dates_fixed": clean.date_normalized,
-        }
-        output = json.dumps(structured, indent=2, default=str)
-        if args.output:
-            with open(args.output, "w") as f:
-                f.write(output)
-            print(f"[✓] Structured resume: {args.output}")
-        else:
-            print(output)
-        
-    else:
-        parser.print_help()
         else:
             print(output)
         

@@ -1,0 +1,91 @@
+{
+  "version": "1.0.0",
+  "name": "",
+  "description": "",
+  "deck": [
+    {
+      "uid": "card-1-1796388606565",
+      "modelId": "qwen/qwen3.8-flash",
+      "modelName": "Qwen3.8 Flash",
+      "provider": "novita",
+      "providerLabel": "Novita.ai",
+      "tier": "cheap"
+    },
+    {
+      "uid": "card-2-1796388629300",
+      "modelId": "deepseek/deepseek-v4-flash",
+      "modelName": "DeepSeek: DeepSeek V4 Flash 0423",
+      "provider": "openrouter",
+      "providerLabel": "OpenRouter",
+      "tier": "cheap"
+    }
+  ],
+  "stages": [
+    {
+      "stageName": "distiller",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "introbeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "planbeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "outrobeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "nexus",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "spark",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "falcon",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "eagle",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "drafter",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "scout",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "oc",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "olc",
+      "pinnedModels": [],
+      "useDeck": true
+    }
+  ],
+  "pipeline": {
+    "mode": "sequential",
+    "workers": 1,
+    "timeout": 600,
+    "maxRetries": 10
+  }
+}

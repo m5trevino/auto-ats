@@ -430,30 +430,54 @@ class ClassifierDendrite:
         }
     
     def _classify(self, text: str, context: str = "resume") -> list[dict[str, Any]]:
-        """Run LLM classification with heuristic fallback."""
+        """Run LLM classification with heuristic fallback.
+
+        Large inputs are split into ~1500-char chunks on paragraph boundaries so
+        each LLM call stays small and fast (slow free/cheap models time out on
+        the full 10KB resume). Results are merged in order.
+        """
         if not text or not text.strip():
             return []
-        
-        # Try LLM first
+
+        CHUNK = 1500
+        if len(text) <= CHUNK:
+            return self._classify_chunk(text, context)
+
+        # Split on paragraph boundaries near the chunk size.
+        chunks, start = [], 0
+        while start < len(text):
+            end = min(start + CHUNK, len(text))
+            if end < len(text):
+                brk = text.rfind("\n\n", start, end)
+                if brk > start + CHUNK // 2:
+                    end = brk
+            chunks.append(text[start:end].strip())
+            start = end
+
+        merged, idx = [], 0
+        for ch in chunks:
+            if not ch:
+                continue
+            for sec in self._classify_chunk(ch, context):
+                sec["index"] = idx
+                idx += 1
+                merged.append(sec)
+        return merged
+
+    def _classify_chunk(self, text: str, context: str) -> list[dict[str, Any]]:
+        """Classify a single chunk via LLM with heuristic fallback."""
         result = self._try_llm(text)
         if result.get("ok"):
             return self._parse_result(result["result"], context)
-        
-        # Fallback to heuristic
         return self._heuristic_parse(text, context)
     
     def _try_llm(self, text: str) -> dict[str, Any]:
-        """Attempt LLM classification."""
+        """Attempt LLM classification via the injected TurnKey client."""
+        if self._llm is None:
+            return {"ok": False, "error": "no llm client", "metrics": _empty_metrics(0)}
         try:
-            # Import here to avoid circular deps
-            from pipeline.llm_sdk import TurnKeyClient
-            from pipeline.classifier_dendrite import LLMToolCallClient
-            
-            llm = TurnKeyClient()
-            wrapper = LLMToolCallClient(llm)
-            
             return complete_stage(
-                wrapper, "classifier",
+                self._llm, "classifier",
                 _DEFAULT_CLASSIFIER_INSTRUCTION,
                 text,
             )
@@ -463,8 +487,17 @@ class ClassifierDendrite:
     def _parse_result(self, result: Any, context: str) -> list[dict[str, Any]]:
         """Parse LLM result into section dicts."""
         sections = []
+        # The LLM returns {"resume_sections": [...]} / {"jd_sections": [...]};
+        # unwrap the dict to the list before validating each section.
+        if isinstance(result, dict):
+            result = (result.get("resume_sections")
+                      or result.get("jd_sections")
+                      or result.get("sections")
+                      or [])
         if isinstance(result, list):
             for i, sig in enumerate(result):
+                if not isinstance(sig, dict):
+                    continue
                 err = validate_section(sig)
                 if err:
                     continue

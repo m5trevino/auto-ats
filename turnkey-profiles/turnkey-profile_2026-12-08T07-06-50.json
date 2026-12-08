@@ -1,0 +1,99 @@
+{
+  "version": "1.0.0",
+  "name": "",
+  "description": "",
+  "deck": [
+    {
+      "uid": "card-1-1796713553528",
+      "modelId": "nvidia/nemotron-3-ultra-550b-a55b:free",
+      "modelName": "NVIDIA: Nemotron 3 Ultra (free)",
+      "provider": "openrouter",
+      "providerLabel": "OpenRouter",
+      "tier": "free"
+    },
+    {
+      "uid": "card-2-1796713555619",
+      "modelId": "nvidia/nemotron-3.5-lightning:free",
+      "modelName": "NVIDIA: Nemotron 3.5 Lightning (free)",
+      "provider": "openrouter",
+      "providerLabel": "OpenRouter",
+      "tier": "free"
+    },
+    {
+      "uid": "card-3-1796713580202",
+      "modelId": "recursive/flint-v1.1:free",
+      "modelName": "Recursive: Flint 1.1 (free)",
+      "provider": "openrouter",
+      "providerLabel": "OpenRouter",
+      "tier": "free"
+    }
+  ],
+  "stages": [
+    {
+      "stageName": "distiller",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "introbeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "planbeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "outrobeaver",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "nexus",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "spark",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "falcon",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "eagle",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "drafter",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "scout",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "oc",
+      "pinnedModels": [],
+      "useDeck": true
+    },
+    {
+      "stageName": "olc",
+      "pinnedModels": [],
+      "useDeck": true
+    }
+  ],
+  "pipeline": {
+    "mode": "sequential",
+    "workers": 1,
+    "timeout": 180,
+    "maxRetries": 10
+  }
+}

@@ -73,3 +73,13 @@ jobs/
 # soma runtime artifacts
 resume_soma_template.db
 jobs/
+
+# local backups / state / personal scrape data
+*.bak-*
+.env.bak*
+jobs.db.bak*
+.turnkey-profile
+scrapes/
+indeed-scrapes/
+ui-saves/
+!static/camouflage/logs.html

@@ -134,7 +134,21 @@ def _calculate_score(job: Dict, tags_db: Dict) -> int:
     return max(0, min(100, score))
 
 
-def normalize_job(record: Dict) -> Optional[Dict]:
+def _detect_source(record: Dict, source: Optional[str] = None) -> str:
+    """Explicit source > record['source'] > url host > 'manual'."""
+    try:
+        from sources import slugify_source, guess_source
+    except Exception:
+        return slugify_source_fallback(source or record.get("source") or "manual")
+    s = slugify_source(source) if source else ""
+    return s or guess_source(record, default="manual")
+
+
+def slugify_source_fallback(v) -> str:
+    return re.sub(r"[^a-z0-9._-]+", "-", str(v or "").strip().lower()).strip("-") or "manual"
+
+
+def normalize_job(record: Dict, source: Optional[str] = None) -> Optional[Dict]:
     """Convert a job record from any source into the canonical DB shape."""
     if not isinstance(record, dict):
         return None
@@ -198,6 +212,8 @@ def normalize_job(record: Dict) -> Optional[Dict]:
         "description": {"text": desc_text, "html": desc_text},
         "url": url,
     }
+    src = _detect_source(record, source)
+    canonical["source"] = src
 
     tags_db = _load_tags()
     blacklist = _load_blacklist()
@@ -223,16 +239,17 @@ def normalize_job(record: Dict) -> Optional[Dict]:
         "score": score,
         "raw_json": json.dumps(canonical),
         "status": status,
+        "source": src,
     }
 
 
-def add_job(record: Dict) -> Dict:
+def add_job(record: Dict, source: Optional[str] = None) -> Dict:
     """Insert a single normalized job record, skipping duplicates."""
     conn = sqlite3.connect(DB_FILE, timeout=30)
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.row_factory = sqlite3.Row
     try:
-        return _add_job_inner(conn, record)
+        return _add_job_inner(conn, record, source)
     except Exception:
         try:
             conn.rollback()
@@ -246,7 +263,7 @@ def add_job(record: Dict) -> Dict:
             pass
 
 
-def _add_job_inner(conn, record: Dict) -> Dict:
+def _add_job_inner(conn, record: Dict, source: Optional[str] = None) -> Dict:
     c = conn.cursor()
     c.execute(
         """CREATE TABLE IF NOT EXISTS jobs
@@ -255,7 +272,12 @@ def _add_job_inner(conn, record: Dict) -> Dict:
             pay_fmt TEXT, score INTEGER, raw_json TEXT, status TEXT)"""
     )
 
-    job = normalize_job(record)
+    try:
+        from sources import ensure_schema
+        ensure_schema(conn)
+    except Exception:
+        pass
+    job = normalize_job(record, source)
     if not job:
         return {"status": "error", "reason": "invalid record"}
 
@@ -264,23 +286,24 @@ def _add_job_inner(conn, record: Dict) -> Dict:
         return {"status": "skipped", "id": job["id"], "reason": "duplicate"}
 
     c.execute(
-        "INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO jobs (id,title,company,city,state,date_posted,annual_pay,pay_fmt,score,raw_json,status,"
+        "source_file,imported_at,source) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (
             job["id"], job["title"], job["company"], job["city"], job["state"],
             job["date_posted"], job["annual_pay"], job["pay_fmt"], job["score"],
-            job["raw_json"], job["status"],
+            job["raw_json"], job["status"], "manual", _now_iso(), job["source"],
         ),
     )
     conn.commit()
     return {"status": "added", "id": job["id"], "score": job["score"], "job_status": job["status"]}
 
 
-def import_jobs(records: List[Dict]) -> Dict:
+def import_jobs(records: List[Dict], source: Optional[str] = None) -> Dict:
     """Bulk import a list of job records. Returns stats."""
     added = skipped = blacklisted = 0
     ids = []
     for record in records:
-        res = add_job(record)
+        res = add_job(record, source)
         if res["status"] == "added":
             added += 1
             ids.append(res["id"])

@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Logs | Auto-ATS</title>
+<style>
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background:#f3f2f1; color:#2d2d2d; }
+    .top { background:#fff; border-bottom:1px solid #d4d2d0; padding:12px 20px; display:flex; align-items:center; gap:18px; }
+    .top a { color:#2557a7; text-decoration:none; font-size:14px; }
+    .top .brand { font-weight:700; font-size:18px; color:#2557a7; }
+    .layout { display:grid; grid-template-columns: 300px 1fr; height: calc(100vh - 50px); }
+    .side { background:#fff; border-right:1px solid #d4d2d0; overflow-y:auto; }
+    .side .job { padding:10px 14px; border-bottom:1px solid #eee; cursor:pointer; }
+    .side .job:hover { background:#f0f5ff; }
+    .side .job.active { background:#e8f0fe; border-left:3px solid #2557a7; }
+    .side .t { font-weight:600; font-size:13px; }
+    .side .c { font-size:12px; color:#666; }
+    .main { overflow-y:auto; padding:18px 22px; }
+    .summary { display:flex; gap:22px; flex-wrap:wrap; background:#fff; border:1px solid #d4d2d0; border-radius:8px; padding:12px 16px; margin-bottom:16px; font-size:13px; }
+    .summary b { font-size:18px; display:block; color:#2557a7; }
+    .summary .fail b { color:#b71b1b; }
+    .group { background:#fff; border:1px solid #d4d2d0; border-radius:8px; margin-bottom:14px; overflow:hidden; }
+    .group h3 { margin:0; padding:10px 14px; background:#f7f7f7; border-bottom:1px solid #e4e2e0; font-size:14px; color:#2557a7; display:flex; justify-content:space-between; }
+    .entry { padding:10px 14px; border-bottom:1px solid #f0f0f0; font-size:13px; }
+    .entry:last-child { border-bottom:none; }
+    .meta { display:flex; flex-wrap:wrap; gap:14px; color:#444; font-size:12px; }
+    .meta span b { color:#2d2d2d; }
+    .ok { color:#2a8547; font-weight:600; }
+    .retry { color:#b26a00; font-weight:600; }
+    .bad { color:#b71b1b; font-weight:600; }
+    details { margin-top:6px; }
+    summary { cursor:pointer; color:#2557a7; font-size:12px; }
+    pre { background:#f7f7f7; border:1px solid #e4e2e0; border-radius:4px; padding:8px; font-size:11px; white-space:pre-wrap; word-break:break-word; max-height:420px; overflow:auto; }
+    .reason { white-space:pre-wrap; font-size:12px; color:#333; background:#fffbea; border-left:3px solid #e0b400; padding:6px 8px; margin-top:6px; }
+    .err { color:#b71b1b; font-size:12px; margin-top:6px; white-space:pre-wrap; }
+    .stage-line { font-size:12px; color:#555; }
+    .muted { color:#888; }
+</style>
+</head>
+<body>
+<div class="top">
+    <span class="brand">Auto-ATS Logs</span>
+    <a href="/">&larr; Back to app</a>
+    <span id="live" class="muted" style="font-size:12px;"></span>
+</div>
+<div class="layout">
+    <div class="side" id="jobs"></div>
+    <div class="main" id="main"><div class="muted">Select a job.</div></div>
+</div>
+<script>
+let currentId = new URLSearchParams(location.search).get('id') || '';
+let timer = null;
+
+function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function pretty(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') {
+        try { return JSON.stringify(JSON.parse(v), null, 2); } catch (e) { return v; }
+    }
+    return JSON.stringify(v, null, 2);
+}
+function fmtMs(ms) {
+    if (ms == null) return '';
+    const s = ms / 1000;
+    if (s < 60) return s.toFixed(1) + 's';
+    return Math.floor(s / 60) + 'm ' + String(Math.round(s % 60)).padStart(2, '0') + 's';
+}
+function localTime(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString();
+}
+
+async function loadJobs() {
+    const jobs = await (await fetch('/api/log_jobs')).json();
+    const side = document.getElementById('jobs');
+    side.innerHTML = jobs.map(j => `
+        <div class="job ${j.id === currentId ? 'active' : ''}" onclick="selectJob('${esc(j.id)}')">
+            <div class="t">${esc(j.title || j.id)}</div>
+            <div class="c">${esc(j.company || '')}</div>
+            <div class="c">${esc(j.id)} · ${esc(localTime(j.when))}</div>
+        </div>`).join('') || '<div class="job muted">No job runs yet.</div>';
+    if (!currentId && jobs.length) selectJob(jobs[0].id);
+}
+
+function selectJob(id) {
+    currentId = id;
+    history.replaceState(null, '', '/logs?id=' + encodeURIComponent(id));
+    document.querySelectorAll('.side .job').forEach(el => el.classList.remove('active'));
+    loadJobs();
+    loadLogs();
+}
+
+function resultBadge(c) {
+    if (c.error) return '<span class="bad">error</span>';
+    if (c.result === 'tool_call_ok') return '<span class="ok">tool call OK</span>';
+    if (c.result === 'schema_retry') return `<span class="retry">schema ${c.retry ? 'retry' : 'failed'}</span>`;
+    if (c.result === 'no_tool_call') return `<span class="bad">no tool call${c.retry ? ' · retried' : ''}</span>`;
+    return '';
+}
+
+function callHtml(c) {
+    const errs = (c.validation_errors || []).map(e => `<div class="err">${esc(e)}</div>`).join('');
+    return `
+    <div class="entry">
+        <div class="meta">
+            <span><b>${esc(localTime(c.local_time) || '—')}</b></span>
+            <span>duration: <b>${esc(fmtMs(c.latency_ms))}</b></span>
+            <span>model: <b>${esc(c.model || '—')}</b></span>
+            <span>key: <b>${esc(c.key_label || '—')}</b></span>
+            <span>tokens in/out: <b>${esc(c.prompt_tokens ?? '—')} / ${esc(c.completion_tokens ?? '—')}</b></span>
+            <span>tool: <b>${esc(c.tool_name || '—')}</b> ${resultBadge(c)}</span>
+            ${c.attempt ? `<span>attempt: <b>${esc(c.attempt)}</b></span>` : ''}
+        </div>
+        ${c.error ? `<div class="err">${esc(c.error)}</div>` : ''}
+        ${errs}
+        ${c.reasoning ? `<details><summary>Reasoning</summary><div class="reason">${esc(c.reasoning)}</div></details>` : ''}
+        ${c.arguments != null ? `<details><summary>Tool-call arguments</summary><pre>${esc(pretty(c.arguments))}</pre></details>` : ''}
+        ${c.input != null ? `<details><summary>Input sent</summary><pre>${esc(pretty(c.input))}</pre></details>` : ''}
+        ${c.response != null ? `<details><summary>Raw response</summary><pre>${esc(pretty(c.response))}</pre></details>` : ''}
+    </div>`;
+}
+
+function stageHtml(e) {
+    let label = e.event === 'stage_start' ? 'started' : (e.event === 'stage_done' ? (e.status || 'done') : e.event);
+    const cls = e.event === 'error' || e.status === 'failed' ? 'bad' : (e.event === 'stage_done' ? 'ok' : '');
+    return `<div class="entry stage-line">
+        <span>${esc(localTime(e.local_time))}</span> · <span class="${cls}">${esc(label)}</span>
+        ${e.ms != null ? ' · ' + esc(fmtMs(e.ms)) : ''}
+        ${e.message ? `<div class="err">${esc(e.message)}</div>` : ''}
+    </div>`;
+}
+
+async function loadLogs() {
+    if (!currentId) return;
+    const d = await (await fetch('/api/job_logs?id=' + encodeURIComponent(currentId))).json();
+    const s = d.summary || {};
+    const groups = [];
+    const byName = {};
+    (d.entries || []).forEach(e => {
+        const name = e.stage || 'pipeline';
+        if (!byName[name]) { byName[name] = []; groups.push(name); }
+        byName[name].push(e);
+    });
+    const body = groups.map(name => `
+        <div class="group">
+            <h3><span>${esc(name)}</span><span class="muted" style="font-weight:400;">${byName[name].filter(x => x.kind === 'call').length} call(s)</span></h3>
+            ${byName[name].map(e => e.kind === 'call' ? callHtml(e) : stageHtml(e)).join('')}
+        </div>`).join('');
+    document.getElementById('main').innerHTML = `
+        <div style="margin-bottom:10px;"><span style="font-size:18px; font-weight:700;">${esc(d.title || d.job_id)}</span>
+            <span class="muted">${esc(d.company || '')} · ${esc(d.job_id)}</span></div>
+        <div class="summary">
+            <div>calls<b>${s.calls || 0}</b></div>
+            <div>tokens<b>${(s.total_tokens || 0).toLocaleString()}</b></div>
+            <div>in / out<b>${(s.tokens_in || 0).toLocaleString()} / ${(s.tokens_out || 0).toLocaleString()}</b></div>
+            <div>call time<b>${esc(fmtMs((s.call_seconds || 0) * 1000))}</b></div>
+            <div class="${s.failures ? 'fail' : ''}">failures<b>${s.failures || 0}</b></div>
+            <div class="muted" style="align-self:flex-end;">source: ${esc(d.source)}</div>
+        </div>
+        ${body || '<div class="muted">No log entries for this job.</div>'}`;
+    document.getElementById('live').textContent = d.running ? '● running — auto-refreshing' : '';
+    if (timer) clearTimeout(timer);
+    if (d.running) timer = setTimeout(loadLogs, 2000);
+}
+
+loadJobs().then(loadLogs);
+</script>
+</body>
+</html>
